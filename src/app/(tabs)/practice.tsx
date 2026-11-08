@@ -1,0 +1,522 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import * as ImagePicker from 'expo-image-picker';
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio';
+import * as Speech from 'expo-speech';
+import SafeView from '../../components/SafeView';
+import { Button, Card, Tag } from '../../components/ui';
+import { Icon } from '../../components/icons';
+import { findLesson, pickTodayLesson } from '../../constants/course-data';
+import { PracticeController, loadSettings, type EngineSnapshot } from '../../services/practice-engine';
+import { usePitchTracker } from '../../services/pitch-tracker';
+import PitchLiveCurve, { useLiveSamples } from '../../components/PitchLiveCurve';
+import { saveSession } from '../../services/local-store';
+import { loadProgressMap, recordSessionProgress } from '../../services/progress-store';
+import { adoptMediaFile } from '../../services/account-files';
+import { clearDraft, loadDraft, saveDraft } from '../../services/practice-draft';
+import { getCurrentUserId } from '../../services/cloud';
+import { computeOverall } from '../../services/rhythm-score';
+import { palette, radius, spacing, typography } from '../../constants/theme';
+import type { PracticeDraft, PracticeSessionRecord } from '../../types/bass';
+
+export default function PracticeScreen() {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ lessonId?: string; reportId?: string }>();
+  const lesson = useMemo(() => findLesson(params.lessonId ?? '') ?? null, [params.lessonId]);
+  const settings = useMemo(() => loadSettings(), []);
+  const controllerRef = useRef<PracticeController | null>(null);
+  const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY });
+  const recorderState = useAudioRecorderState(recorder);
+  const tracker = usePitchTracker();
+  const trackerRef = useRef(tracker);
+  trackerRef.current = tracker;
+
+  const [snap, setSnap] = useState<EngineSnapshot | null>(null);
+  const getLivePoints = useCallback(() => trackerRef.current.getLivePoints(), []);
+  const livePoints = useLiveSamples(getLivePoints, !!snap?.running && !!snap?.pitchListening);
+  const [bpm, setBpm] = useState(lesson?.bpmRange[0] ?? settings.defaultBpm);
+  const [starting, setStarting] = useState(false);
+  const [micReady, setMicReady] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  /** 上次没练完的草稿：用于「接着上次练」 */
+  const [draft, setDraft] = useState<PracticeDraft | null>(null);
+
+  // 课程默认 BPM 区间中值作为初始值
+  useEffect(() => {
+    if (lesson) setBpm(Math.round((lesson.bpmRange[0] + lesson.bpmRange[1]) / 2));
+  }, [lesson]);
+
+  // 中断恢复：同一课 24 小时内有没练完的记录，就给一个「接着上次」的入口
+  useEffect(() => {
+    if (lesson) setDraft(loadDraft(lesson.id));
+  }, [lesson]);
+
+  useEffect(() => {
+    return () => {
+      controllerRef.current?.dispose();
+      controllerRef.current = null;
+      Speech.stop();
+    };
+  }, []);
+
+  const ensureMic = useCallback(async () => {
+    if (micReady) return;
+    try {
+      const status = await requestRecordingPermissionsAsync();
+      await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true });
+      setMicReady(status.granted);
+    } catch (e) {
+      console.warn('[practice] 麦克风准备失败，将退回跟拍估算', e);
+    }
+  }, [micReady]);
+
+  /** 真正启动一次陪练会话：只有节拍器 + 麦克风，不开相机 */
+  const beginPractice = useCallback(async () => {
+    if (!lesson || starting) return;
+    setStarting(true);
+    try {
+      await ensureMic();
+
+      const ctrl = new PracticeController(lesson, bpm, trackerRef.current);
+      controllerRef.current = ctrl;
+      ctrl.subscribe(setSnap);
+      // 启动实时 PCM 采集；失败则引擎自动退回跟拍估算口径
+      if (micReady) {
+        const ok = await trackerRef.current.start();
+        ctrl.markPitchListening(ok);
+        trackerRef.current.reset();
+      }
+      ctrl.start();
+      if (micReady) {
+        try {
+          await recorder.prepareToRecordAsync();
+          recorder.record();
+        } catch (e) {
+          console.warn('[practice] 录音启动失败，练习仍继续', e);
+        }
+      }
+      if (settings.voiceOn) {
+        Speech.speak(`开始练习，${lesson.taskTitle}，速度 ${bpm}`, { language: 'zh-CN', rate: 1.05 });
+      }
+    } finally {
+      setStarting(false);
+    }
+  }, [lesson, starting, ensureMic, micReady, recorder, bpm, settings.voiceOn]);
+
+  /** 拍照问教练：走系统相机拍一张，不常驻取景、不做姿势判定 */
+  const askCoachWithPhoto = useCallback(async () => {
+    try {
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('需要相机权限', '拍一张照片才能问教练。也可以在设置里给相机权限后再试。');
+        return;
+      }
+      const shot = await ImagePicker.launchCameraAsync({ allowsEditing: false, quality: 0.6 });
+      if (shot.canceled || !shot.assets?.[0]?.uri) return;
+      // 照片落到当前账号目录：换账号看不到，删数据时连文件一起清
+      const uri = adoptMediaFile(shot.assets[0].uri, 'frame');
+      router.push({ pathname: '/coach', params: { image: uri } });
+    } catch (e) {
+      console.warn('[practice] 拍照问教练失败', e);
+      Alert.alert('相机打不开', '这次没有拍到照片，可以稍后再试。');
+    }
+  }, [router]);
+
+  const finish = useCallback(async () => {
+    if (!lesson || finishing) return;
+    setFinishing(true);
+    try {
+      const ctrl = controllerRef.current;
+      const result = ctrl?.stop();
+      trackerRef.current.stop();
+      let audioUri: string | null = null;
+      try {
+        await recorder.stop();
+        // 录音归档到当前账号目录，而不是留在公共缓存里
+        audioUri = recorder.uri ? adoptMediaFile(recorder.uri, 'audio') : null;
+      } catch {
+        audioUri = null;
+      }
+      Speech.stop();
+
+      if (result && result.elapsedSec > 3) {
+        // 总分：节奏没测到就只用音准，不拿 0 顶替（避免"没测也扣 40%"）
+        const overall = computeOverall(result.accuracyScore, result.rhythmScore);
+        const record: PracticeSessionRecord = {
+          id: `ps_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          userId: await getCurrentUserId(),
+          lessonId: lesson.id,
+          taskTitle: lesson.taskTitle,
+          targetBpm: bpm,
+          durationSec: result.elapsedSec,
+          // 新版不产出扣分制姿势分，历史记录仍可能带值
+          postureScore: null,
+          postureLog: result.postureLog,
+          postureChecks: result.postureChecks,
+          postureIssuesFound: result.postureIssuesFound,
+          postureMajorCount: result.postureMajorCount,
+          accuracyScore: result.accuracyScore,
+          rhythmScore: result.rhythmScore,
+          overallScore: overall,
+          noteHits: result.noteHits,
+          noteTotal: result.noteTotal,
+          avgOffsetMs: ctrl?.avgOffsetMs ?? null,
+          offsetStdMs: 0,
+          pitchSource: result.pitchSource,
+          judgmentMode: result.judgmentMode,
+          bestStreak: result.bestStreak,
+          perfectCount: result.perfectCount,
+          noteResults: ctrl?.noteResults ?? [],
+          avgCentsError: ctrl?.avgCentsError ?? null,
+          issues: result.issues,
+          // 练习过程不再开相机：姿势与坐姿统一放到「录像复盘」里看
+          cameraAvailable: false,
+          aiAdvice: null,
+          adviceStatus: 'pending',
+          synced: false,
+          startedAt: Date.now() - result.elapsedSec * 1000,
+        };
+        await saveSession(record);
+        // 更新课程进度
+        recordSessionProgress(record);
+        // 这次练完了，草稿不再需要
+        clearDraft();
+        router.replace({ pathname: '/report', params: { id: record.id, audio: audioUri ?? '' } });
+        return;
+      }
+      controllerRef.current?.dispose();
+      controllerRef.current = null;
+      setSnap(null);
+    } finally {
+      setFinishing(false);
+    }
+  }, [lesson, finishing, recorder, bpm, router]);
+
+  const tapBeat = useCallback(() => {
+    controllerRef.current?.registerTap();
+  }, []);
+
+  /** 退出练习：把速度与已练时长存成草稿，下次进来能接着练 */
+  const quit = useCallback(() => {
+    if (lesson) {
+      saveDraft({
+        lessonId: lesson.id,
+        taskTitle: lesson.taskTitle,
+        bpm,
+        elapsedSec: snap?.elapsedSec ?? 0,
+        updatedAt: Date.now(),
+      });
+    }
+    controllerRef.current?.dispose();
+    controllerRef.current = null;
+    router.back();
+  }, [lesson, bpm, snap?.elapsedSec, router]);
+
+  if (!lesson) {
+    // 从底部「陪练」Tab 直接进来时没有 lessonId：这里不是错误页，而是这次练习的入口
+    const recommended = pickTodayLesson(loadProgressMap());
+    return (
+      <SafeView edges={['top', 'bottom']}>
+        <ScrollView contentContainerStyle={styles.entryScroll}>
+          <Text style={styles.entryKicker}>开始练习</Text>
+          <Text style={styles.entryTitle}>今天练这个</Text>
+          <Card style={styles.entryCard}>
+            <Text style={styles.entryTask}>{recommended ? recommended.taskTitle : '空弦练习'}</Text>
+            {recommended ? (
+              <Text style={styles.entryMeta}>
+                {recommended.title} · {recommended.bpmRange[0]}–{recommended.bpmRange[1]} BPM
+              </Text>
+            ) : null}
+            <Text style={styles.entryHint}>
+              按推荐顺序自动挑一节课；想自己选，就先去课程列表。
+            </Text>
+          </Card>
+          <Button
+            label="开始这次练习"
+            onPress={() =>
+              recommended
+                ? router.replace({ pathname: '/practice', params: { lessonId: recommended.id } })
+                : router.replace('/courses')
+            }
+          />
+          <Button label="自己选一节课" variant="secondary" onPress={() => router.replace('/courses')} />
+        </ScrollView>
+      </SafeView>
+    );
+  }
+
+  const running = !!snap?.running;
+  const beatInBar = ((snap?.beatIndex ?? 0) % 4) + 1;
+  const patternIndex = snap ? snap.beatIndex % Math.max(1, lesson.pattern.length) : 0;
+  const currentNote = lesson.pattern[patternIndex];
+  return (
+    <SafeView edges={['top', 'bottom']} style={{ flex: 1 }}>
+      <View style={styles.container}>
+        {/* 顶栏：本次练什么 + 现在在听什么。练习过程不开相机 */}
+        <View style={styles.hero}>
+          <View style={styles.heroTags}>
+            <Tag label={lesson.title} tone="amber" />
+            {running ? <Tag label={`已练 ${formatTime(snap?.elapsedSec ?? 0)}`} tone="lime" /> : null}
+            {running ? (
+              <Tag label={snap?.pitchListening ? '麦克风在听' : '跟拍判断'} tone="neutral" />
+            ) : null}
+          </View>
+          <Text style={styles.heroTitle}>{lesson.taskTitle}</Text>
+          <Text style={styles.heroHint}>
+            {running
+              ? snap?.pitchListening
+                ? '音准和节奏逐音符判定，弹得对不对当场就知道。手型与坐姿不在这里看——练完去「录像复盘」录一段。'
+                : '麦克风没启动，当前只用跟拍判断节奏。手型与坐姿不在这里看——练完去「录像复盘」录一段。'
+              : '练习过程只开麦克风：听音准、跟节拍。姿势与坐姿交给「录像复盘」，录完整段视频后按时间点标注给你。'}
+          </Text>
+        </View>
+
+        <View style={styles.panel}>
+          <View style={styles.beatRow}>
+            {[1, 2, 3, 4].map((n) => (
+              <View key={n} style={[styles.beatDot, running && beatInBar === n ? styles.beatDotActive : null]}>
+                <Text style={[styles.beatDotText, running && beatInBar === n ? styles.beatDotTextActive : null]}>{n}</Text>
+              </View>
+            ))}
+          </View>
+
+          <View style={styles.noteRow}>
+            <View style={styles.noteBox}>
+              <Text style={styles.noteLabel}>该弹的音</Text>
+              <Text style={styles.noteValue}>{currentNote ? currentNote.name : '--'}</Text>
+              <Text style={styles.noteSub}>
+                {bpm} BPM ·{' '}
+                {running
+                  ? snap?.pitchListening
+                    ? snap?.judgmentMode === 'continuous'
+                      ? '麦克风一直听 · 弹对就亮'
+                      : '按拍取样 · 每拍听一次'
+                    : '只用跟拍判断（麦克风没启动）'
+                  : '点下面的「跟拍」跟着拍子走'}
+              </Text>
+              {currentNote?.string != null ? (
+                <Text style={styles.fretHint}>
+                  {currentNote.string} 弦{currentNote.fret === 0 ? '空弦' : ` ${currentNote.fret} 品`}
+                </Text>
+              ) : null}
+              {running && snap?.lastNoteResult ? (
+                <Text style={styles.liveNote}>
+                  你弹的：{snap.lastNoteResult.detectedName ?? '没听到'}
+                  {snap.lastNoteResult.cents != null
+                    ? ` (偏差 ${snap.lastNoteResult.cents > 0 ? '+' : ''}${snap.lastNoteResult.cents} 音分${
+                        snap.lastNoteResult.grade === 'perfect'
+                          ? ' · 完美'
+                          : snap.lastNoteResult.grade === 'good'
+                            ? ' · 不错'
+                            : snap.lastNoteResult.grade === 'loose'
+                              ? ' · 音名对但偏了'
+                              : ''
+                      })`
+                    : ''}
+                </Text>
+              ) : null}
+            </View>
+            <Pressable onPress={tapBeat} disabled={!running} style={({ pressed }) => [styles.tapPad, pressed && styles.tapPressed, !running ? styles.tapDisabled : null]}>
+              <Icon name="music" size={26} color={running ? '#17130A' : palette.textDim} />
+              <Text style={[styles.tapText, running ? { color: '#17130A' } : null]}>跟拍</Text>
+            </Pressable>
+          </View>
+
+          {running ? (
+            <>
+              <PitchLiveCurve points={livePoints} listening={!!snap?.pitchListening} />
+              {snap?.judgmentMode === 'continuous' && snap?.streak ? (
+                <View style={styles.streakRow}>
+                  <Text style={styles.streakValue}>连击 {snap.streak}</Text>
+                  <Text style={styles.streakSub}>最佳 {snap.bestStreak} · 完美 {snap.perfectCount}</Text>
+                </View>
+              ) : null}
+              <View style={styles.metricsRow}>
+                <Metric label="弹对" value={`${Math.round(snap?.accuracyScore ?? 0)}`} />
+                <Metric label="节奏" value={`${Math.round(snap?.rhythmScore ?? 0)}`} />
+                <Metric label="音符" value={`${snap?.noteHits ?? 0}/${snap?.noteTotal ?? 0}`} />
+                <Metric
+                  label="音准口径"
+                  value={snap?.pitchSource === 'acoustic' ? '听音' : '跟拍'}
+                  sub={snap?.pitchListening ? '实时' : '麦克风未开'}
+                />
+              </View>
+            </>
+          ) : (
+            <Card style={styles.preCard}>
+              <View style={styles.bpmRow}>
+                <Text style={styles.bpmLabel}>练习速度</Text>
+                <View style={styles.bpmCtrl}>
+                  <StepBtn label="−" onPress={() => setBpm((v: number) => Math.max(40, v - 5))} />
+                  <Text style={styles.bpmValue}>{bpm}</Text>
+                  <StepBtn label="+" onPress={() => setBpm((v: number) => Math.min(180, v + 5))} />
+                </View>
+              </View>
+              <Text style={styles.preHint}>
+                建议戴耳机：外放的声音会被麦克风收进去，导致「明明弹对了却说错了」。音准和节奏是逐音符实时判断的；
+                手型与坐姿不在练习中抓拍，练完去「录像复盘」录完整段，问题会按时间点在视频里标出来。
+              </Text>
+            </Card>
+          )}
+
+          {!running && draft ? (
+            <Card style={styles.resumeCard}>
+              <View style={styles.resumeHead}>
+                <Icon name="clock" size={16} color={palette.amber} />
+                <Text style={styles.resumeTitle}>上次练到 {formatTime(draft.elapsedSec)}</Text>
+              </View>
+              <Text style={styles.resumeHint}>用同样的 {draft.bpm} BPM 接着练，热身可以短一点。</Text>
+              <View style={styles.resumeActions}>
+                <Button
+                  small
+                  label={`用 ${draft.bpm} BPM 继续`}
+                  onPress={() => {
+                    setBpm(draft.bpm);
+                    clearDraft();
+                    setDraft(null);
+                  }}
+                />
+                <Button
+                  small
+                  label="不用了"
+                  variant="ghost"
+                  onPress={() => {
+                    clearDraft();
+                    setDraft(null);
+                  }}
+                />
+              </View>
+            </Card>
+          ) : null}
+
+          <View style={styles.actions}>
+            {running ? (
+              <>
+                <Button label="结束并生成复盘" onPress={() => void finish()} loading={finishing} />
+                <Button label="拍照问教练" variant="secondary" onPress={() => void askCoachWithPhoto()} />
+              </>
+            ) : (
+              <Button
+                label={starting ? '准备中…' : '开始陪练'}
+                icon={<Icon name="play" size={18} color="#17130A" />}
+                onPress={() => void beginPractice()}
+                loading={starting}
+              />
+            )}
+            <Button label="退出" variant="ghost" onPress={quit} />
+          </View>
+
+          {running && micReady && recorderState.durationMillis > 0 ? (
+            <Text style={styles.recHint}>录音留档中 {Math.floor(recorderState.durationMillis / 1000)}s（仅本机保存，不上传云端）</Text>
+          ) : null}
+        </View>
+      </View>
+    </SafeView>
+  );
+}
+
+function Metric({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <View style={styles.metric}>
+      <Text style={styles.metricValue}>{value}</Text>
+      <Text style={styles.metricLabel}>{label}</Text>
+      {sub ? <Text style={styles.metricSub}>{sub}</Text> : null}
+    </View>
+  );
+}
+
+function StepBtn({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => [styles.stepBtn, pressed && styles.tapPressed]}>
+      <Text style={styles.stepBtnText}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function formatTime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: palette.bg },
+  entryScroll: { flexGrow: 1, padding: spacing.lg, paddingTop: spacing.xxl, gap: spacing.sm },
+  entryKicker: { ...typography.label, color: palette.amber },
+  entryTitle: { ...typography.h1, marginBottom: spacing.sm },
+  entryCard: { gap: 6, marginBottom: spacing.md },
+  entryTask: { ...typography.title, fontSize: 19 },
+  entryMeta: { ...typography.caption, color: palette.textDim },
+  entryHint: { ...typography.caption, color: palette.textMuted, lineHeight: 18, marginTop: 4 },
+  hero: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.lg,
+    gap: spacing.xs,
+    backgroundColor: palette.bgCard,
+    borderBottomLeftRadius: radius.xl,
+    borderBottomRightRadius: radius.xl,
+    borderBottomWidth: 1,
+    borderColor: 'rgba(244,239,230,0.06)',
+  },
+  heroTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  heroTitle: { ...typography.h2, color: palette.text, marginTop: 2 },
+  heroHint: { ...typography.caption, color: palette.textMuted, lineHeight: 18 },
+  panel: { flex: 1, padding: spacing.lg, gap: spacing.md, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, backgroundColor: palette.bg },
+  beatRow: { flexDirection: 'row', gap: spacing.md, justifyContent: 'center' },
+  beatDot: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(244,239,230,0.07)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(244,239,230,0.1)' },
+  beatDotActive: { backgroundColor: palette.amber, borderColor: palette.amber, transform: [{ scale: 1.1 }] },
+  beatDotText: { fontSize: 15, fontWeight: '700', color: palette.textDim },
+  beatDotTextActive: { color: '#17130A' },
+  noteRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'stretch' },
+  noteBox: { flex: 1.4, backgroundColor: palette.bgCard, borderRadius: radius.md, padding: spacing.md, borderWidth: 1, borderColor: 'rgba(244,239,230,0.06)' },
+  noteLabel: { fontSize: 11, color: palette.textDim, fontWeight: '600' },
+  noteValue: { fontSize: 30, fontWeight: '800', color: palette.lime, marginTop: 2 },
+  noteSub: { fontSize: 11, color: palette.textDim, marginTop: 2 },
+  liveNote: { fontSize: 12, color: palette.amber, marginTop: 4, fontWeight: '600' },
+  fretHint: { fontSize: 12, color: palette.info, marginTop: 3, fontWeight: '700' },
+  streakRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    backgroundColor: palette.limeDim,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderWidth: 1,
+    borderColor: 'rgba(183,217,76,0.28)',
+  },
+  streakValue: { fontSize: 17, fontWeight: '800', color: palette.lime },
+  streakSub: { fontSize: 11, color: palette.textDim },
+  tapPad: { flex: 1, borderRadius: radius.md, backgroundColor: 'rgba(244,239,230,0.08)', alignItems: 'center', justifyContent: 'center', gap: 4, borderWidth: 1, borderColor: 'rgba(244,239,230,0.12)' },
+  tapPressed: { backgroundColor: palette.amber, transform: [{ scale: 0.97 }] },
+  tapDisabled: { opacity: 0.4 },
+  tapText: { fontSize: 12, fontWeight: '700', color: palette.textDim },
+  metricsRow: { flexDirection: 'row', gap: spacing.sm },
+  metric: { flex: 1, alignItems: 'center', backgroundColor: palette.bgCard, borderRadius: radius.sm, paddingVertical: spacing.sm, borderWidth: 1, borderColor: 'rgba(244,239,230,0.06)' },
+  metricValue: { fontSize: 17, fontWeight: '800', color: palette.text },
+  metricLabel: { fontSize: 11, color: palette.textDim, marginTop: 2 },
+  metricSub: { fontSize: 10, color: palette.textMuted, marginTop: 1, textAlign: 'center' },
+  preCard: { gap: spacing.sm },
+  resumeCard: { gap: spacing.xs, borderColor: 'rgba(240,168,49,0.3)' },
+  resumeHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  resumeTitle: { ...typography.body, color: palette.text, fontWeight: '700' },
+  resumeHint: { ...typography.caption, color: palette.textDim, lineHeight: 17 },
+  resumeActions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
+  bpmRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  bpmLabel: { ...typography.body, color: palette.textDim },
+  bpmCtrl: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  stepBtn: { width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(244,239,230,0.08)', alignItems: 'center', justifyContent: 'center' },
+  stepBtnText: { fontSize: 18, color: palette.text, fontWeight: '700' },
+  bpmValue: { fontSize: 20, fontWeight: '800', color: palette.amber, minWidth: 40, textAlign: 'center' },
+  preHint: { fontSize: 12, color: palette.textDim, lineHeight: 18 },
+  actions: { gap: spacing.sm },
+  recHint: { fontSize: 11, color: 'rgba(244,239,230,0.4)', textAlign: 'center' },
+});

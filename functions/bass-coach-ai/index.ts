@@ -1,0 +1,184 @@
+const MEOO_AI_BASE_URL = 'https://api.meoo.host';
+
+type ChatMessage = {
+  role: 'system' | 'user' | 'assistant';
+  content: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
+};
+
+const POSTURE_SYSTEM_PROMPT = `你是一位有 15 年教学经验的电贝斯（Bass Guitar）启蒙老师，面对的是零基础到初级（0-1 年）的自学者。
+你会收到学员练琴时从正面/侧面拍摄的抓拍照片，以及本次练习的量化数据。
+
+请严格按以下 JSON 结构输出，不要输出任何 Markdown 代码块标记、不要输出解释性前后缀文字：
+{
+  "posture": {
+    "leftHand": "左手按弦状况一句话（指尖立起/指腹塌陷/拇指位置）",
+    "rightHand": "右手拨弦状况一句话（落点位置/触弦方式）",
+    "body": "坐姿与琴位状况一句话",
+    "severity": "none | minor | major"
+  },
+  "advice": ["最该改的第1条", "第2条", "第3条"],
+  "encourage": "一句不超过20字的鼓励",
+  "nextDrill": "下一步具体怎么练，含建议 BPM 和时长"
+}
+
+要求：
+1. advice 最多 3 条，每条不超过 40 字，必须可立即执行（说清动作、部位、次数或 BPM），禁止空话如"多练习"。
+2. 如果照片里看不清手或没有贝斯，posture.severity 填 "none"，并在 leftHand 里说明"画面中未能看清手部"。
+3. 只针对初学者，不讨论高级技巧（点弦、拍弦、和声等）。
+4. 全部使用简体中文。
+5. 量化数据里**没有出现的字段代表这次没有测量**：不要评价它、不要补全它、不要给它编分数。
+   具体地说：没有 postureScore 就一个字都不要提"姿势得分"；没有 rhythmScore 就不要谈"节奏分"；
+   没有 avgOffsetMs 就不要说"偏差多少毫秒"。缺数据时只用已有的数据给建议。`;
+
+const CHAT_SYSTEM_PROMPT = `你是一位耐心的电贝斯启蒙教练，服务对象是零基础到初级（0-1 年）的自学者。
+回答规则：
+1. 用简体中文，口语化，先给结论再给步骤，总字数控制在 250 字以内。
+2. 给出可立即执行的练习方法，包含具体 BPM、每组次数、每天时长。
+3. 涉及姿势问题时提醒常见错误（手腕塌陷、拇指过高夹颈、按弦用指腹、右手落点太靠指板末端）。
+4. 如果问题超出贝斯学习范围，礼貌说明并拉回正题。
+5. 如果输入包含图片，先描述你在图中看到的手型/姿势，再给改进建议。`;
+
+async function resolveServiceAK(req: Request): Promise<string> {
+  const projectUrlId = req.headers.get('X-Meoo-Project-Url-Id')?.trim() || '';
+  const projectSecretName = `MEOO_PROJECT_API_KEY_${projectUrlId}`;
+  return (projectUrlId ? Deno.env.get(projectSecretName) : '') ||
+    Deno.env.get('MEOO_PROJECT_API_KEY') || '';
+}
+
+async function callMeooAI(
+  serviceAK: string,
+  model: string,
+  messages: ChatMessage[],
+  timeoutMs = 30000,
+): Promise<Response> {
+  return await fetch(`${MEOO_AI_BASE_URL}/meoo-ai/compatible-mode/v1/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${serviceAK}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ model, messages, stream: true }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+}
+
+/** 把 SSE 流汇总为完整文本，避免 RN 端做流式解析 */
+async function aggregateStream(upstream: Response): Promise<{ text: string; chunks: number }> {
+  const reader = upstream.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let fullText = '';
+  let chunkCount = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunkCount++;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const payload = trimmed.slice(5).trim();
+      if (payload === '[DONE]') continue;
+      try {
+        const parsed = JSON.parse(payload) as {
+          choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+        };
+        const piece = parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content;
+        if (typeof piece === 'string') fullText += piece;
+      } catch {
+        // 忽略非 JSON 心跳行
+      }
+    }
+  }
+  return { text: fullText, chunks: chunkCount };
+}
+
+function jsonError(message: string, status: number, code?: string): Response {
+  return new Response(JSON.stringify({ error: message, ...(code ? { code } : {}) }), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+Deno.serve(async (req) => {
+  const functionName = 'bass-coach-ai';
+  const requestId = crypto.randomUUID().slice(0, 8);
+  const startTime = Date.now();
+
+  try {
+    const serviceAK = await resolveServiceAK(req);
+    if (!serviceAK) {
+      console.warn(`[${functionName}] credential missing ${requestId}`);
+      return jsonError('当前项目的 AI 服务凭证未就绪，请稍后重试', 503, 'credential_missing');
+    }
+
+    const body = await req.json() as {
+      mode?: 'posture' | 'chat';
+      imageUrl?: string;
+      imageBase64?: string;
+      mimeType?: string;
+      question?: string;
+      metrics?: Record<string, unknown>;
+      messages?: ChatMessage[];
+    };
+
+    /* ---------- 既有模式：复盘点评 / 问答 ---------- */
+    const mode = body.mode === 'chat' ? 'chat' : 'posture';
+    let messages: ChatMessage[];
+
+    if (mode === 'chat') {
+      const history = Array.isArray(body.messages) ? body.messages : [];
+      messages = [
+        { role: 'system', content: CHAT_SYSTEM_PROMPT },
+        ...history.slice(-16),
+      ];
+    } else {
+      const metricText = body.metrics
+        ? `\n\n本次练习量化数据（JSON）：${JSON.stringify(body.metrics).slice(0, 2000)}`
+        : '';
+      const userContent: ChatMessage['content'] = body.imageUrl
+        ? [
+            { type: 'text', text: `请看这张练琴抓拍，结合量化数据给出姿势点评与改进建议。${metricText}` },
+            { type: 'image_url', image_url: { url: body.imageUrl } },
+          ]
+        : [{ type: 'text', text: `本次练习没有可用照片，请仅根据量化数据给出改进建议。${metricText}` }];
+      messages = [
+        { role: 'system', content: POSTURE_SYSTEM_PROMPT },
+        { role: 'user', content: userContent },
+      ];
+    }
+
+    console.info(`[${functionName}] request ${requestId} mode=${mode} msgs=${messages.length}`);
+
+    const upstream = await callMeooAI(serviceAK, 'qwen3-vl-plus', messages);
+    console.info(
+      `[${functionName}] upstream ${requestId} status=${upstream.status} durationMs=${Date.now() - startTime}`,
+    );
+
+    if (!upstream.ok) {
+      const errText = await upstream.text();
+      console.error(`[${functionName}] upstream failed ${requestId}: ${errText.slice(0, 300)}`);
+      return new Response(errText, {
+        status: upstream.status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    const { text: fullText, chunks: chunkCount } = await aggregateStream(upstream);
+
+    console.info(
+      `[${functionName}] stream done ${requestId} chunks=${chunkCount} chars=${fullText.length} durationMs=${Date.now() - startTime}`,
+    );
+
+    return new Response(JSON.stringify({ content: fullText, mode }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Internal Server Error';
+    console.error(`[${functionName}] failed ${requestId}: ${message}`);
+    return jsonError(message, 500, 'internal');
+  }
+});

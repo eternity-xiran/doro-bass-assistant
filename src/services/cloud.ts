@@ -1,0 +1,448 @@
+/**
+ * 云端数据层：Supabase 同步 + bass-coach-ai Edge Function 调用。
+ * 未登录时全部走本地，不产生任何云端请求。
+ */
+import { supabase, supabaseUrl } from '../supabase/client';
+import type { ChatMessage, LessonProgress, PostureLogEntry, PracticeSessionRecord, UserSettings } from '../types/bass';
+import { MASTER_THRESHOLD } from '../constants/course-data';
+import { STORAGE_KEYS, storage } from '../utils/storage';
+import { markSessionSynced, saveSession } from './local-store';
+
+export const BUCKET_ID = 'c9bd7451-8fab-4abe-b48b-e004883e2609';
+
+export async function getCurrentUserId(): Promise<string | null> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    return data.session?.user?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function ensureSettingsRow(userId: string, settings: UserSettings): Promise<void> {
+  const { error } = await supabase.from('user_settings').upsert(
+    {
+      user_id: userId,
+      alert_level: settings.alertLevel,
+      voice_on: settings.voiceOn,
+      default_bpm: settings.defaultBpm,
+      daily_minutes: settings.dailyMinutes,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'user_id' },
+  );
+  if (error) console.warn('[cloud] 设置同步失败', error.message);
+}
+
+export async function fetchCloudSettings(userId: string): Promise<UserSettings | null> {
+  const { data, error } = await supabase
+    .from('user_settings')
+    .select('*')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error) {
+    console.warn('[cloud] 读取设置失败', error.message);
+    return null;
+  }
+  if (!data) return null;
+  const row = data as Record<string, unknown>;
+  const level = row.alert_level;
+  return {
+    alertLevel: level === 'severe' || level === 'eager' ? level : 'key',
+    voiceOn: row.voice_on !== false,
+    defaultBpm: typeof row.default_bpm === 'number' ? row.default_bpm : 60,
+    dailyMinutes: typeof row.daily_minutes === 'number' ? row.daily_minutes : 15,
+    // 云端 user_settings 尚无这两列，摆放引导与检查间隔以本机设置为准
+    cameraGuideOn: true,
+    postureCheckBeats: 2,
+    // 每日提醒是设备本地通知，只存在于本机，不跟云端走
+    reminderOn: false,
+    reminderHour: 19,
+  };
+}
+
+/**
+ * 把本地抓拍图转成公网可访问 URL，供视觉模型「真看图」。
+ * 未登录（无云端写入权限）时上传失败返回 null —— 此时 AI 只能基于文字描述点评，
+ * 调用方需在结果里如实标注这一口径。
+ */
+export async function frameToPublicUrl(
+  uri: string,
+  marker: string,
+  offsetSec: number,
+): Promise<string | null> {
+  return await uploadFrame(uri, `posture-${marker}`, offsetSec);
+}
+
+/** 上传一张抓拍图，返回 public url；失败返回 null（不阻塞主流程） */
+export async function uploadFrame(
+  uri: string,
+  sessionId: string,
+  offsetSec: number,
+): Promise<string | null> {
+  try {
+    // 对象路径首段必须是当前账号 ID：存储策略按这段判定归属，别的账号读不到也删不掉
+    const userId = await getCurrentUserId();
+    if (!userId) {
+      console.warn('[cloud] 未登录，跳过抓拍图上传');
+      return null;
+    }
+    const response = await fetch(uri);
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength === 0) return null;
+    const path = `${userId}/${sessionId}/${offsetSec}-${Date.now()}.jpg`;
+    const { error } = await supabase.storage.from(BUCKET_ID).upload(path, buffer, {
+      contentType: 'image/jpeg',
+      upsert: false,
+    });
+    if (error) {
+      console.warn('[cloud] 抓拍图上传失败', error.message);
+      return null;
+    }
+    const { data } = supabase.storage.from(BUCKET_ID).getPublicUrl(path);
+    return data.publicUrl ?? null;
+  } catch (e) {
+    console.warn('[cloud] 抓拍图上传异常', e);
+    return null;
+  }
+}
+
+export async function insertSessionFrames(
+  sessionId: string,
+  userId: string,
+  frames: { offsetSec: number; issueType: string; url: string; storagePath: string }[],
+): Promise<void> {
+  if (frames.length === 0) return;
+  const { error } = await supabase.from('session_frames').insert(
+    frames.map((f) => ({
+      session_id: sessionId,
+      user_id: userId,
+      offset_sec: f.offsetSec,
+      issue_type: f.issueType,
+      storage_path: f.storagePath,
+      public_url: f.url,
+    })),
+  );
+  if (error) console.warn('[cloud] 抓拍记录写入失败', error.message);
+}
+
+export async function fetchSessionFrames(sessionId: string): Promise<Map<number, string>> {
+  const map = new Map<number, string>();
+  const { data, error } = await supabase
+    .from('session_frames')
+    .select('offset_sec, public_url')
+    .eq('session_id', sessionId)
+    .order('offset_sec', { ascending: true });
+  if (error) {
+    console.warn('[cloud] 读取抓拍记录失败', error.message);
+    return map;
+  }
+  for (const row of (data ?? []) as Array<{ offset_sec: number; public_url: string }>) {
+    if (typeof row.offset_sec === 'number' && typeof row.public_url === 'string') {
+      map.set(row.offset_sec, row.public_url);
+    }
+  }
+  return map;
+}
+
+/** 把一条本地练习记录推到云端；成功返回 true */
+export async function syncSession(record: PracticeSessionRecord): Promise<boolean> {
+  const userId = await getCurrentUserId();
+  if (!userId) return false;
+
+  const payload = {
+    id: record.id,
+    user_id: userId,
+    lesson_id: record.lessonId,
+    task_title: record.taskTitle,
+    target_bpm: record.targetBpm,
+    duration_sec: record.durationSec,
+    posture_score: record.postureScore,
+    accuracy_score: Math.round(record.accuracyScore),
+    rhythm_score: record.rhythmScore == null ? null : Math.round(record.rhythmScore),
+    overall_score: record.overallScore == null ? null : Math.round(record.overallScore),
+    note_hits: record.noteHits,
+    note_total: record.noteTotal,
+    avg_offset_ms: record.avgOffsetMs,
+    pitch_source: record.pitchSource === 'acoustic' ? 'acoustic' : 'tap',
+    note_results_json: (record.noteResults ?? []).slice(-200) as unknown as import('../supabase/types').Json,
+    avg_cents_error: record.avgCentsError ?? null,
+    judgment_mode: record.judgmentMode === 'continuous' ? 'continuous' : 'window',
+    best_streak: record.bestStreak ?? 0,
+    perfect_count: record.perfectCount ?? 0,
+    posture_log_json: (record.postureLog ?? []).slice(-40) as unknown as import('../supabase/types').Json,
+    posture_checks: record.postureChecks ?? 0,
+    posture_issues_found: record.postureIssuesFound ?? (record.postureLog ?? []).length,
+    posture_major_count: record.postureMajorCount ?? (record.postureLog ?? []).filter((p) => p.severity === 'major').length,
+    posture_skipped: record.postureSkipped ?? 0,
+    issues: record.issues.map(({ frameUri: _drop, ...rest }) => rest),
+    ai_advice: record.aiAdvice,
+    advice_status: record.adviceStatus,
+    started_at: new Date(record.startedAt).toISOString(),
+    ended_at: new Date(record.startedAt + record.durationSec * 1000).toISOString(),
+  };
+
+  const { data, error } = await supabase.from('practice_sessions').insert(payload).select('id');
+  if (error || !data || data.length === 0) {
+    console.warn('[cloud] 练习记录同步失败', error?.message ?? 'RLS 可能拦截了写入');
+    return false;
+  }
+
+  // 抓拍图：先传文件，再写元数据
+  const pending = record.issues.filter((i) => i.frameUri && !i.uploaded);
+  if (pending.length > 0) {
+    const frames: { offsetSec: number; issueType: string; url: string; storagePath: string }[] = [];
+    for (const issue of pending) {
+      const url = await uploadFrame(issue.frameUri as string, record.id, issue.t);
+      if (!url) continue;
+      issue.uploaded = true;
+      issue.frameUrl = url;
+      frames.push({
+        offsetSec: issue.t,
+        issueType: issue.type,
+        url,
+        storagePath: url.split(`/object/${BUCKET_ID}/`)[1] ?? '',
+      });
+    }
+    await insertSessionFrames(record.id, userId, frames);
+  }
+
+  await markSessionSynced(record.id);
+  await saveSession(record);
+  return true;
+}
+
+/** 补同步所有历史未同步记录（联网恢复 / 登录后调用） */
+export async function flushUnsynced(): Promise<number> {
+  const userId = await getCurrentUserId();
+  if (!userId) return 0;
+  // 正在执行「删除我的数据」：此刻补传会把刚删掉的记录又写回云端
+  const { isPurgeInProgress } = await import('./data-purge');
+  if (isPurgeInProgress()) return 0;
+  const { getUnsyncedSessions } = await import('./local-store');
+  const list = await getUnsyncedSessions();
+  let ok = 0;
+  for (const rec of list) {
+    rec.userId = userId;
+    if (await syncSession(rec)) ok++;
+  }
+  if (ok > 0) storage.set(STORAGE_KEYS.lastSyncAt, Date.now());
+  return ok;
+}
+
+export async function upsertProgress(userId: string, progress: LessonProgress): Promise<void> {
+  const { error } = await supabase
+    .from('user_progress')
+    .upsert(
+      {
+        user_id: userId,
+        lesson_id: progress.lessonId,
+        status: progress.status,
+        best_score: progress.bestScore,
+        practice_count: progress.practiceCount,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id,lesson_id' },
+    );
+  if (error) console.warn('[cloud] 课程进度同步失败', error.message);
+}
+
+export async function fetchCloudProgress(userId: string): Promise<LessonProgress[]> {
+  const { data, error } = await supabase.from('user_progress').select('*').eq('user_id', userId);
+  if (error) {
+    console.warn('[cloud] 读取课程进度失败', error.message);
+    return [];
+  }
+  return ((data ?? []) as Array<Record<string, unknown>>)
+    .filter((r) => typeof r.lesson_id === 'string')
+    .map((r) => ({
+      lessonId: r.lesson_id as string,
+      status:
+        r.status === 'mastered' || r.status === 'learning' ? (r.status as LessonProgress['status']) : 'todo',
+      bestScore: typeof r.best_score === 'number' ? r.best_score : null,
+      practiceCount: typeof r.practice_count === 'number' ? r.practice_count : 0,
+    }));
+}
+
+export async function pullCloudHistory(userId: string): Promise<void> {
+  const [sessions, chatRows] = await Promise.all([
+    supabase
+      .from('practice_sessions')
+      .select('*')
+      .eq('user_id', userId)
+      .order('started_at', { ascending: false })
+      .limit(100),
+    supabase
+      .from('chat_messages')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: true })
+      .limit(100),
+  ]);
+
+  if (sessions.error) console.warn('[cloud] 拉取练习记录失败', sessions.error.message);
+  const local = await import('./local-store');
+  for (const raw of (sessions.data ?? []) as Array<Record<string, unknown>>) {
+    const id = typeof raw.id === 'string' ? raw.id : '';
+    if (!id) continue;
+    const issuesRaw = raw.issues;
+    const issues = Array.isArray(issuesRaw) ? issuesRaw : [];
+    await local.saveSession({
+      id,
+      userId,
+      lessonId: typeof raw.lesson_id === 'string' ? raw.lesson_id : null,
+      taskTitle: typeof raw.task_title === 'string' ? raw.task_title : '自由练习',
+      targetBpm: Number(raw.target_bpm) || 60,
+      durationSec: Number(raw.duration_sec) || 0,
+      postureScore: raw.posture_score == null ? null : Number(raw.posture_score),
+      postureLog: Array.isArray(raw.posture_log_json) ? (raw.posture_log_json as PostureLogEntry[]) : [],
+      postureChecks: Number(raw.posture_checks) || 0,
+      postureIssuesFound: Number(raw.posture_issues_found) || 0,
+      postureMajorCount: Number(raw.posture_major_count) || 0,
+      postureSkipped: Number(raw.posture_skipped) || 0,
+      accuracyScore: Number(raw.accuracy_score) || 0,
+      rhythmScore: Number(raw.rhythm_score) || 0,
+      overallScore: Number(raw.overall_score) || 0,
+      noteHits: Number(raw.note_hits) || 0,
+      noteTotal: Number(raw.note_total) || 0,
+      avgOffsetMs: Number(raw.avg_offset_ms) || 0,
+      offsetStdMs: 0,
+      pitchSource: raw.pitch_source === 'acoustic' ? 'acoustic' : 'tap',
+      noteResults: Array.isArray(raw.note_results_json) ? (raw.note_results_json as PracticeSessionRecord['noteResults']) : [],
+      avgCentsError: Number(raw.avg_cents_error) || 0,
+      issues: issues as PracticeSessionRecord['issues'],
+      cameraAvailable: true,
+      aiAdvice: typeof raw.ai_advice === 'string' ? raw.ai_advice : null,
+      adviceStatus: 'done',
+      synced: true,
+      startedAt: raw.started_at ? new Date(raw.started_at as string).getTime() : Date.now(),
+    });
+  }
+
+  if (chatRows.error) console.warn('[cloud] 拉取问答历史失败', chatRows.error.message);
+  for (const raw of (chatRows.data ?? []) as Array<Record<string, unknown>>) {
+    const id = typeof raw.id === 'string' ? raw.id : '';
+    if (!id) continue;
+    await local.saveChatMessage(
+      {
+        id,
+        role: raw.role === 'assistant' ? 'assistant' : 'user',
+        content: typeof raw.content === 'string' ? raw.content : '',
+        imageUrl: typeof raw.image_url === 'string' ? raw.image_url : null,
+        createdAt: raw.created_at ? new Date(raw.created_at as string).getTime() : Date.now(),
+      },
+      userId,
+    );
+  }
+  storage.set(STORAGE_KEYS.lastSyncAt, Date.now());
+}
+
+export async function pushChatMessage(message: ChatMessage, userId: string): Promise<void> {
+  const { error } = await supabase
+    .from('chat_messages')
+    .insert({
+      user_id: userId,
+      role: message.role,
+      content: message.content,
+      image_url: message.imageUrl ?? null,
+    });
+  if (error) console.warn('[cloud] 问答记录同步失败', error.message);
+}
+
+/* ---------------- AI Edge Function ---------------- */
+
+type AiResponse = { content?: string; error?: string };
+
+async function callCoachAI(body: Record<string, unknown>, timeoutMs = 25000): Promise<string | null> {
+  try {
+    const response = await fetch(`${supabaseUrl}/functions/v1/bass-coach-ai`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const json = (await response.json()) as AiResponse;
+    if (!response.ok) {
+      console.warn('[ai] 函数返回异常', response.status, json.error ?? '');
+      return null;
+    }
+    return typeof json.content === 'string' ? json.content : null;
+  } catch (e) {
+    console.warn('[ai] 调用 AI 教练失败', e);
+    return null;
+  }
+}
+
+export interface PostureAdvice {
+  leftHand: string;
+  rightHand: string;
+  body: string;
+  severity: 'none' | 'minor' | 'major';
+  advice: string[];
+  encourage: string;
+  nextDrill: string;
+}
+
+function extractJson(text: string): Record<string, unknown> | null {
+  const trimmed = text.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1] : trimmed.slice(trimmed.indexOf('{'), trimmed.lastIndexOf('}') + 1);
+  try {
+    const parsed = JSON.parse(candidate) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function str(v: unknown, fallback = ''): string {
+  return typeof v === 'string' && v.trim() ? v.trim() : fallback;
+}
+
+export function parsePostureAdvice(raw: string | null): PostureAdvice | null {
+  if (!raw) return null;
+  const obj = extractJson(raw);
+  if (!obj) return null;
+  const posture = (obj.posture && typeof obj.posture === 'object' ? obj.posture : {}) as Record<string, unknown>;
+  const sev = str(posture.severity, 'none');
+  const adviceRaw = Array.isArray(obj.advice) ? obj.advice : [];
+  return {
+    leftHand: str(posture.leftHand, '画面中未能看清左手按弦'),
+    rightHand: str(posture.rightHand, '未能确认右手拨弦位置'),
+    body: str(posture.body, '坐姿与琴位未见明显问题'),
+    severity: sev === 'major' ? 'major' : sev === 'minor' ? 'minor' : 'none',
+    advice: adviceRaw.filter((a): a is string => typeof a === 'string' && a.trim().length > 0).slice(0, 3),
+    encourage: str(obj.encourage, '继续保持，稳比快重要。'),
+    nextDrill: str(obj.nextDrill, ''),
+  };
+}
+
+/** 复盘阶段：结合抓拍图与量化数据生成点评 */
+export async function requestPostureReview(
+  metrics: Record<string, unknown>,
+  imageUrl?: string | null,
+): Promise<PostureAdvice | null> {
+  const content = await callCoachAI({ mode: 'posture', metrics, imageUrl: imageUrl ?? null });
+  return parsePostureAdvice(content);
+}
+
+export async function requestCoachChat(
+  history: Array<{ role: 'user' | 'assistant'; content: string }>,
+): Promise<string | null> {
+  return await callCoachAI({ mode: 'chat', messages: history });
+}
+
+export async function requestCoachChatWithImage(
+  question: string,
+  imageUrl: string,
+): Promise<string | null> {
+  return await callCoachAI({
+    mode: 'chat',
+    messages: [{ role: 'user', content: `请看我这张练琴照片并回答：${question}` }],
+    imageUrl,
+  });
+}
+
+export { MASTER_THRESHOLD };

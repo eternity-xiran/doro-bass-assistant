@@ -1,0 +1,178 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import SafeView from '../../components/SafeView';
+import { Card, Tag } from '../../components/ui';
+import { Icon } from '../../components/icons';
+import { COURSE_UNITS, MASTER_THRESHOLD } from '../../constants/course-data';
+import { loadProgressMap } from '../../services/progress-store';
+import { subscribeScope } from '../../services/account-scope';
+import { palette, radius, scoreColor, spacing, typography } from '../../constants/theme';
+import type { Lesson, LessonProgress } from '../../types/bass';
+
+export default function CoursesScreen() {
+  const router = useRouter();
+  const [progress, setProgress] = useState<Map<string, LessonProgress>>(new Map());
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const refresh = useCallback(() => setProgress(loadProgressMap()), []);
+  useEffect(() => {
+    refresh();
+    const t = setTimeout(refresh, 300);
+    const unsubscribe = subscribeScope(refresh);
+    return () => {
+      clearTimeout(t);
+      unsubscribe();
+    };
+  }, [refresh]);
+
+  const doneCount = useMemo(
+    () => [...progress.values()].filter((p) => p.status === 'mastered').length,
+    [progress],
+  );
+  const totalLessons = useMemo(() => COURSE_UNITS.reduce((s, u) => s + u.lessons.length, 0), []);
+
+  return (
+    <SafeView edges={['top']}>
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        <Text style={styles.title}>系统课程</Text>
+        <Text style={styles.subTitle}>
+          {COURSE_UNITS.length} 个单元 · {totalLessons} 节课 · 已掌握 {doneCount}
+        </Text>
+        <View style={styles.progressBar}>
+          <View style={[styles.progressFill, { width: `${Math.round((doneCount / totalLessons) * 100)}%` }]} />
+        </View>
+
+        {COURSE_UNITS.map((unit, unitIndex) => (
+          <View key={unit.id} style={styles.unitBlock}>
+            <View style={styles.unitHeader}>
+              <View style={styles.unitBadge}>
+                <Text style={styles.unitBadgeText}>{unitIndex + 1}</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.unitTitle}>{unit.title}</Text>
+                <Text style={styles.unitDesc}>{unit.blurb}</Text>
+              </View>
+            </View>
+            {unit.lessons.map((lesson, lessonIndex) => (
+              <LessonRow
+                key={lesson.id}
+                lesson={lesson}
+                index={lessonIndex}
+                progressItem={progress.get(lesson.id)}
+                expanded={expandedId === lesson.id}
+                onToggle={() => setExpandedId(expandedId === lesson.id ? null : lesson.id)}
+                onStart={() => router.push({ pathname: '/practice', params: { lessonId: lesson.id } })}
+              />
+            ))}
+          </View>
+        ))}
+      </ScrollView>
+    </SafeView>
+  );
+}
+
+function LessonRow({
+  lesson,
+  index,
+  progressItem,
+  expanded,
+  onToggle,
+  onStart,
+}: {
+  lesson: Lesson;
+  index: number;
+  progressItem?: LessonProgress;
+  expanded: boolean;
+  onToggle: () => void;
+  onStart: () => void;
+}) {
+  const status = progressItem?.status ?? 'todo';
+  const best = progressItem?.bestScore ?? null;
+  return (
+    <Card style={styles.lessonCard}>
+      <Pressable onPress={onToggle} style={({ pressed }) => [styles.lessonHead, pressed && styles.pressed]}>
+        <View style={styles.lessonIndex}>
+          {status === 'mastered' ? (
+            <Icon name="check" size={16} color={palette.lime} />
+          ) : (
+            <Text style={styles.lessonIndexText}>{index + 1}</Text>
+          )}
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.lessonTitle}>{lesson.title}</Text>
+          <View style={styles.lessonMeta}>
+            {lesson.isDrill ? <Tag label="整段练习" tone="amber" /> : null}
+            <Tag label={`${lesson.minutes} 分钟`} />
+            <Tag label={`${lesson.bpmRange[0]}-${lesson.bpmRange[1]} BPM`} tone="lime" />
+            {best != null ? <Tag label={`最佳 ${Math.round(best)}`} tone={best >= MASTER_THRESHOLD ? 'lime' : 'amber'} /> : null}
+          </View>
+        </View>
+        <Icon name={expanded ? 'close' : 'info'} size={18} color={palette.textDim} />
+      </Pressable>
+
+      {expanded ? (
+        <View style={styles.lessonBody}>
+          <Text style={styles.lessonSummary}>{lesson.summary}</Text>
+          <DetailList title="要点" items={lesson.points} icon="target" />
+          <DetailList title="易错点" items={lesson.pitfalls} icon="warning" danger />
+          <View style={styles.taskBox}>
+            <Text style={styles.taskLabel}>本课任务</Text>
+            <Text style={styles.taskText}>{lesson.taskTitle}</Text>
+          </View>
+          <Pressable onPress={onStart} style={({ pressed }) => [styles.startBtn, pressed && styles.pressed]}>
+            <Icon name="play" size={16} color="#17130A" />
+            <Text style={styles.startBtnText}>开始陪练</Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </Card>
+  );
+}
+
+function DetailList({ title, items, icon, danger }: { title: string; items: string[]; icon: 'target' | 'warning'; danger?: boolean }) {
+  if (!Array.isArray(items) || items.length === 0) return null;
+  return (
+    <View style={styles.detailBlock}>
+      <Text style={styles.detailTitle}>{title}</Text>
+      {items.map((it, i) => (
+        <View key={i} style={styles.detailItem}>
+          <Icon name={icon} size={13} color={danger ? palette.danger : palette.amber} />
+          <Text style={styles.detailText}>{it}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  scroll: { padding: spacing.lg, paddingBottom: spacing.xxl * 2 },
+  title: { ...typography.h1, color: palette.text },
+  subTitle: { ...typography.caption, color: palette.textDim, marginTop: 4 },
+  progressBar: { height: 6, borderRadius: 3, backgroundColor: 'rgba(244,239,230,0.08)', marginVertical: spacing.md, overflow: 'hidden' },
+  progressFill: { height: 6, borderRadius: 3, backgroundColor: palette.lime },
+  unitBlock: { marginBottom: spacing.xl },
+  unitHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginBottom: spacing.sm },
+  unitBadge: { width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(240,168,49,0.16)', alignItems: 'center', justifyContent: 'center' },
+  unitBadgeText: { fontSize: 14, fontWeight: '800', color: palette.amber },
+  unitTitle: { ...typography.h2, color: palette.text },
+  unitDesc: { ...typography.caption, color: palette.textDim, marginTop: 2 },
+  lessonCard: { marginBottom: spacing.sm, padding: spacing.md },
+  lessonHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  pressed: { opacity: 0.8 },
+  lessonIndex: { width: 28, height: 28, borderRadius: 14, backgroundColor: 'rgba(244,239,230,0.08)', alignItems: 'center', justifyContent: 'center' },
+  lessonIndexText: { fontSize: 13, fontWeight: '700', color: palette.textDim },
+  lessonTitle: { ...typography.body, color: palette.text, fontWeight: '600' },
+  lessonMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 6 },
+  lessonBody: { marginTop: spacing.md, gap: spacing.md },
+  lessonSummary: { ...typography.body, color: palette.textDim, lineHeight: 20 },
+  detailBlock: { gap: 4 },
+  detailTitle: { fontSize: 12, fontWeight: '700', color: palette.text, marginBottom: 2 },
+  detailItem: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
+  detailText: { flex: 1, fontSize: 13, color: palette.textDim, lineHeight: 18 },
+  taskBox: { backgroundColor: 'rgba(183,217,76,0.08)', borderRadius: radius.sm, padding: spacing.md },
+  taskLabel: { fontSize: 11, color: palette.lime, fontWeight: '700' },
+  taskText: { ...typography.body, color: palette.text, marginTop: 2 },
+  startBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: palette.amber, borderRadius: radius.md, paddingVertical: spacing.md },
+  startBtnText: { fontSize: 15, fontWeight: '700', color: '#17130A' },
+});
