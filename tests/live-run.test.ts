@@ -15,12 +15,15 @@ import {
   barIndexOf,
   classifyLiveVerdict,
   createAttempt,
+  maskStatesForMode,
+  summarizeBar,
   describePositionHistory,
   planBars,
   pickRepeatErrorPositions,
   summarizeRun,
   type Attempt,
 } from '../src/services/recording/live-run';
+import type { NoteState } from '../src/services/recording/live-run';
 import type { NoteResult } from '../src/types/bass';
 
 let pass = 0;
@@ -202,6 +205,51 @@ check('绝对序号 → 小节号', () => {
 
 check('0 个音不产生小节', () => {
   assert.deepEqual(planBars(0, 4), []);
+});
+
+/* ---------- 双模式反馈 ---------- */
+
+const S: NoteState[] = ['hit', 'wrong', 'hit', 'ignored', 'hit', 'hit', 'wrong', 'hit'];
+
+check('跟弹模式：颜色原样返回（判完立刻可见）', () => {
+  assert.deepEqual(maskStatesForMode(S, 5, 'live', 4), S);
+});
+
+check('评估模式：当前小节一律 pending（弹的过程中看不到对错）', () => {
+  // index=5 → 在第 2 小节内（4..7），第 1 小节（0..3）已弹完
+  const shown = maskStatesForMode(S, 5, 'bar', 4);
+  assert.deepEqual(shown, ['hit', 'wrong', 'hit', 'ignored', 'pending', 'pending', 'pending', 'pending']);
+});
+
+check('评估模式：跨到下一小节后才亮出上一小节', () => {
+  // index=8（全部弹完）→ 两个小节都已完成
+  const shown = maskStatesForMode(S, 8, 'bar', 4);
+  assert.deepEqual(shown, S);
+});
+
+check('评估模式：还没开始弹时全部 pending', () => {
+  assert.deepEqual(maskStatesForMode(S, 0, 'bar', 4), ['pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending']);
+});
+
+check('评估模式：小节长度可配（按 2 拍一小节）', () => {
+  const shown = maskStatesForMode(S, 3, 'bar', 2);
+  // 2 拍一小节 → index=3 在第 2 小节，只有 0..1 已弹完
+  assert.deepEqual(shown, ['hit', 'wrong', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending']);
+});
+
+check('小节汇总：数出对/错/偏差', () => {
+  assert.deepEqual(summarizeBar(S, 0, 4), { bar: 0, hits: 2, wrongs: 1, ignored: 1, judged: 4 });
+  // 第 2 小节是 ['hit','hit','wrong','hit']
+  assert.deepEqual(summarizeBar(S, 1, 4), { bar: 1, hits: 3, wrongs: 1, ignored: 0, judged: 4 });
+});
+
+check('小节汇总：还没弹的音不计入', () => {
+  const partial: NoteState[] = ['hit', 'pending', 'pending', 'pending'];
+  assert.deepEqual(summarizeBar(partial, 0, 4), { bar: 0, hits: 1, wrongs: 0, ignored: 0, judged: 1 });
+});
+
+check('小节汇总：越界小节返回全 0 而不是崩', () => {
+  assert.deepEqual(summarizeBar(S, 9, 4), { bar: 9, hits: 0, wrongs: 0, ignored: 0, judged: 0 });
 });
 
 /* ---------- 汇总 ---------- */

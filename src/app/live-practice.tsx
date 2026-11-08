@@ -28,8 +28,11 @@ import type { LiveRunRecord } from '../services/live-store';
 import { getScopeUserId } from '../services/account-scope';
 import {
   describePositionHistory,
+  maskStatesForMode,
   pickRepeatErrorPositions,
+  summarizeBar,
 } from '../services/recording/live-run';
+import type { BarSummary, FeedbackMode } from '../services/recording/live-run';
 import clickSound from '../../assets/metronome-click.wav';
 
 export default function LivePracticeScreen() {
@@ -56,6 +59,51 @@ export default function LivePracticeScreen() {
   const savedRef = useRef(false);
 
   const run = useLivePracticeRun({ lesson, bpm, barBeats: 4 });
+
+  /**
+   * 反馈模式：
+   *   live 跟弹——判完立刻上色；
+   *   bar  评估——判定照常，但颜色要等整小节弹完才亮（Blanco: 每帧即时反馈会伤音质）。
+   * 只影响实时显示，不影响判定、尝试记录与报告。
+   */
+  const [feedbackMode, setFeedbackMode] = useState<FeedbackMode>('live');
+  /** 刚弹完那一小节的汇总（评估模式下才有值） */
+  const [barFeedback, setBarFeedback] = useState<BarSummary | null>(null);
+  const lastBarRef = useRef(-1);
+
+  /** 该给用户看的颜色：评估模式下未完成的小节一律 pending */
+  const visibleStates = useMemo(
+    () => maskStatesForMode(run.states, run.index, feedbackMode, 4),
+    [run.states, run.index, feedbackMode],
+  );
+
+  /** 当前走到第几小节（用未截断的 index 算，最后一小节也能正常「完成」） */
+  const indexBar = Math.floor(run.index / 4);
+
+  /**
+   * 评估模式：跨过小节边界时，把刚弹完那一小节的结果一次性亮出来。
+   * 这是双模式的全部意义——注意力从「刚才那一下」拉回「这一小节整体」。
+   */
+  useEffect(() => {
+    if (feedbackMode !== 'bar') {
+      lastBarRef.current = indexBar;
+      return;
+    }
+    if (lastBarRef.current < 0) {
+      lastBarRef.current = indexBar;
+      return;
+    }
+    if (indexBar > lastBarRef.current) {
+      const finished = summarizeBar(run.states, indexBar - 1, 4);
+      lastBarRef.current = indexBar;
+      setBarFeedback(finished);
+      void Haptics.notificationAsync(
+        finished.wrongs === 0
+          ? Haptics.NotificationFeedbackType.Success
+          : Haptics.NotificationFeedbackType.Warning,
+      ).catch(() => {});
+    }
+  }, [indexBar, feedbackMode, run.states]);
 
   /** 预生成的一小节节拍音轨；生成失败时退回单拍播放 */
   const [trackUri, setTrackUri] = useState<string | null>(null);
@@ -141,6 +189,8 @@ export default function LivePracticeScreen() {
     startedAtRef.current = Date.now();
     savedRef.current = false;
     setSavedId(null);
+    lastBarRef.current = -1;
+    setBarFeedback(null);
     const ok = await run.start();
     if (!ok) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
@@ -247,6 +297,27 @@ export default function LivePracticeScreen() {
               onPress={() => setMetronomeOn((v) => !v)}
             />
           </View>
+
+          <View style={styles.row}>
+            <Text style={styles.rowLabel}>反馈</Text>
+            <SegBtn
+              label="跟弹 · 即时"
+              active={feedbackMode === 'live'}
+              onPress={() => {
+                setFeedbackMode('live');
+                setBarFeedback(null);
+              }}
+            />
+            <SegBtn
+              label="评估 · 按小节"
+              active={feedbackMode === 'bar'}
+              onPress={() => {
+                setFeedbackMode('bar');
+                setBarFeedback(null);
+                lastBarRef.current = run.currentBar;
+              }}
+            />
+          </View>
         </Card>
 
         <SectionTitle
@@ -255,12 +326,16 @@ export default function LivePracticeScreen() {
         />
         <Card>
           <NoteTrack
-            states={run.states}
+            states={visibleStates}
             index={run.index}
             barBeats={4}
             mode={mode}
             labels={labels}
-            onPressIndex={(i) => run.rewindTo(i)}
+            onPressIndex={(i) => {
+              lastBarRef.current = Math.floor(i / 4);
+              setBarFeedback(null);
+              run.rewindTo(i);
+            }}
           />
           <View style={styles.statusRow}>
             {run.phase === 'paused' ? (
@@ -273,7 +348,7 @@ export default function LivePracticeScreen() {
               <Tag label="未开始" tone="neutral" />
             )}
             <Text style={styles.statusText}>中断 {run.interruptions} 次</Text>
-            {run.lastJudgedIndex >= 0 ? (
+            {feedbackMode === 'live' && run.lastJudgedIndex >= 0 ? (
               <Text
                 style={[
                   styles.statusText,
@@ -293,6 +368,20 @@ export default function LivePracticeScreen() {
                     ? '刚弹错'
                     : '有偏差'}
               </Text>
+            ) : null}
+            {feedbackMode === 'bar' && barFeedback ? (
+              <Text
+                style={[
+                  styles.statusText,
+                  { color: barFeedback.wrongs > 0 ? palette.danger : palette.lime },
+                ]}
+              >
+                第 {barFeedback.bar + 1} 小节：对 {barFeedback.hits} · 错 {barFeedback.wrongs}
+                {barFeedback.ignored > 0 ? ` · 偏差 ${barFeedback.ignored}` : ''}
+              </Text>
+            ) : null}
+            {feedbackMode === 'bar' && !barFeedback ? (
+              <Text style={styles.statusText}>颜色会在整小节弹完后亮出来</Text>
             ) : null}
           </View>
         </Card>

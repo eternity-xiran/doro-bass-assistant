@@ -211,3 +211,69 @@ export function barIndexOf(index: number, totalNotes: number, barBeats = 4): num
   if (index < 0 || index >= totalNotes) return -1;
   return Math.floor(index / Math.max(1, Math.round(barBeats)));
 }
+
+/* ============================================================
+ * 双模式反馈：跟弹（即时） vs 评估（按小节）
+ *
+ * 依据：Blanco 的 RCT 显示，实时反馈在练习期改善动作但**损害音质**，
+ * 保留期音质反而更好；Pardue 也发现部分初学被实时反馈分散注意。
+ * 所以「每个音立刻变红变绿」不该是唯一选择。
+ *
+ *   - 跟弹模式 live：判完就上色，适合生疏段、找手感；
+ *   - 评估模式 bar：判定照常进行，但颜色要等到整小节弹完才一起亮，
+ *     把注意力从「刚才那一下」拉回「这一小节整体」。
+ *
+ * 注意：模式只影响**实时显示**，不影响判定、尝试记录与报告。
+ * ============================================================ */
+
+export type FeedbackMode = 'live' | 'bar';
+
+/**
+ * 按模式计算「现在该给用户看什么颜色」。
+ *
+ * - live：原样返回（判完立刻可见）；
+ * - bar ：只公开**已经弹完的小节**，当前小节一律显示 pending，
+ *         于是用户在弹的过程中看不到逐音对错，跨过小节边界才一次性亮出来。
+ */
+export function maskStatesForMode(
+  states: NoteState[],
+  currentIndex: number,
+  mode: FeedbackMode,
+  barBeats = 4,
+): NoteState[] {
+  if (mode === 'live') return states;
+  const perBar = Math.max(1, Math.round(barBeats));
+  const boundary = Math.floor(Math.max(0, currentIndex) / perBar) * perBar;
+  return states.map((state, i) => (i < boundary ? state : 'pending'));
+}
+
+export type BarSummary = {
+  /** 0-based 小节序号 */
+  bar: number;
+  hits: number;
+  wrongs: number;
+  ignored: number;
+  /** 被判定的音数（hits + wrongs + ignored） */
+  judged: number;
+};
+
+/** 统计某一小节的结果，用于「这一小节：对 3 / 错 1」的汇总提示 */
+export function summarizeBar(
+  states: NoteState[],
+  bar: number,
+  barBeats = 4,
+): BarSummary {
+  const perBar = Math.max(1, Math.round(barBeats));
+  const start = Math.max(0, Math.round(bar)) * perBar;
+  const end = Math.min(states.length, start + perBar);
+  const out: BarSummary = { bar, hits: 0, wrongs: 0, ignored: 0, judged: 0 };
+  for (let i = start; i < end; i += 1) {
+    const s = states[i];
+    if (s === 'hit') out.hits += 1;
+    else if (s === 'wrong') out.wrongs += 1;
+    else if (s === 'ignored') out.ignored += 1;
+    else continue;
+    out.judged += 1;
+  }
+  return out;
+}
