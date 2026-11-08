@@ -14,7 +14,12 @@
  *        -H 'Content-Type: application/json' -d '{"mode":"ping"}'
  *   返回里 promptVersion 与 hasNoFabricationRule 都对，才算生效。
  */
-const MEOO_AI_BASE_URL = 'https://api.meoo.host';
+/**
+ * AI 网关：OpenAI 兼容的 /chat/completions 地址。
+ * 换供应商只改这一行——比如换成阿里云百炼就是
+ * 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions'
+ */
+const AI_CHAT_URL = 'https://api.meoo.host/meoo-ai/compatible-mode/v1/chat/completions';
 
 type ChatMessage = {
   role: 'system' | 'user' | 'assistant';
@@ -70,7 +75,7 @@ async function callMeooAI(
   messages: ChatMessage[],
   timeoutMs = 30000,
 ): Promise<Response> {
-  return await fetch(`${MEOO_AI_BASE_URL}/meoo-ai/compatible-mode/v1/chat/completions`, {
+  return await fetch(AI_CHAT_URL, {
     method: 'POST',
     headers: {
       'Authorization': `Bearer ${serviceAK}`,

@@ -12,7 +12,12 @@
  *
  * 必须用 verify_jwt=false 部署：客户端裸 fetch 不带 Authorization。
  */
-const MEOO_AI_BASE_URL = 'https://api.meoo.host';
+/**
+ * AI 网关：OpenAI 兼容的 /chat/completions 地址。
+ * 换供应商只改这一行——比如换成阿里云百炼就是
+ * 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions'
+ */
+const AI_CHAT_URL = 'https://api.meoo.host/meoo-ai/compatible-mode/v1/chat/completions';
 const MODEL = 'qwen3-vl-plus';
 /** 一次最多看这么多帧：再多容易让模型把顺序弄乱 */
 const MAX_FRAMES = 8;
@@ -184,7 +189,7 @@ Deno.serve(async (req) => {
 
     console.info(`[${functionName}] request ${requestId} frames=${usable.length}`);
 
-    const upstream = await fetch(`${MEOO_AI_BASE_URL}/meoo-ai/compatible-mode/v1/chat/completions`, {
+    const upstream = await fetch(AI_CHAT_URL, {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${serviceAK}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: MODEL, messages, stream: true }),
