@@ -1,9 +1,28 @@
+/**
+ * bass-coach-ai：复盘点评 / 问答 / 姿势复核。
+ *
+ * ⚠️ 改了本文件**不等于**线上生效。
+ * 客户端调用的是部署在服务端的那一份，本文件只是源码；
+ * 必须重新 deploy 才会替换运行中的版本，否则线上继续用旧提示词。
+ *
+ *   自建 Supabase：
+ *     supabase functions deploy bass-coach-ai --no-verify-jwt
+ *   （--no-verify-jwt 不能漏：客户端是裸 fetch，不带 Authorization，默认参数部署会全部 401）
+ *
+ * 部署后自检（看提示词有没有真的推上去）：
+ *   curl -X POST "$SUPABASE_URL/functions/v1/bass-coach-ai" \
+ *        -H 'Content-Type: application/json' -d '{"mode":"ping"}'
+ *   返回里 promptVersion 与 hasNoFabricationRule 都对，才算生效。
+ */
 const MEOO_AI_BASE_URL = 'https://api.meoo.host';
 
 type ChatMessage = {
   role: 'system' | 'user' | 'assistant';
   content: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
 };
+
+/** 提示词版本：每次改提示词就换这个号，部署后用 mode=ping 校验 */
+const PROMPT_VERSION = '2026-11-08.1';
 
 const POSTURE_SYSTEM_PROMPT = `你是一位有 15 年教学经验的电贝斯（Bass Guitar）启蒙老师，面对的是零基础到初级（0-1 年）的自学者。
 你会收到学员练琴时从正面/侧面拍摄的抓拍照片，以及本次练习的量化数据。
@@ -116,7 +135,7 @@ Deno.serve(async (req) => {
     }
 
     const body = await req.json() as {
-      mode?: 'posture' | 'chat';
+      mode?: 'posture' | 'chat' | 'ping';
       imageUrl?: string;
       imageBase64?: string;
       mimeType?: string;
@@ -124,6 +143,22 @@ Deno.serve(async (req) => {
       metrics?: Record<string, unknown>;
       messages?: ChatMessage[];
     };
+
+    /* ---------- 自检：确认线上跑的是哪一版提示词 ----------
+     * 改了 index.ts 不等于线上生效——函数要重新 deploy 才会替换运行中的那份。
+     * 部署完打一次 ping，看 promptVersion 与 hasNoFabricationRule 就知道有没有推上去。 */
+    if (body.mode === 'ping') {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          function: functionName,
+          promptVersion: PROMPT_VERSION,
+          model: 'qwen3-vl-plus',
+          hasNoFabricationRule: POSTURE_SYSTEM_PROMPT.includes('没有出现的字段代表这次没有测量'),
+        }),
+        { headers: { 'Content-Type': 'application/json' } },
+      );
+    }
 
     /* ---------- 既有模式：复盘点评 / 问答 ---------- */
     const mode = body.mode === 'chat' ? 'chat' : 'posture';
