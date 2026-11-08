@@ -23,6 +23,14 @@ try:
 except Exception:  # noqa: BLE001 老版本 Python 没有这个接口
     pass
 
+_LINES: list[str] = []
+
+
+def log(line: str = "") -> None:
+    """打印并留一份：终端看得见，同时能原样写进报告文件。"""
+    print(line)
+    _LINES.append(line)
+
 AXES = [
     ("right_wrist", ["small", "neutral", "large", "unknown"]),
     ("right_thumb", ["over_neck", "behind_neck", "neutral", "unknown"]),
@@ -62,6 +70,11 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="算一致率")
     ap.add_argument("--human", default="annotations.csv")
     ap.add_argument("--model", default="model_labels.csv")
+    ap.add_argument(
+        "--report",
+        default="eval_report.txt",
+        help="把同样的内容写进这个文件（UTF-8 BOM，Excel/记事本可直接打开）",
+    )
     args = ap.parse_args()
 
     human = read_csv(Path(args.human), "file")
@@ -75,9 +88,9 @@ def main() -> None:
     if not common:
         raise SystemExit("两份 CSV 没有共同的 file 列，检查是不是同一批帧")
 
-    print(f"可比的帧：{len(common)}（人标 {len(human)} / 模型 {len(model)}）\n")
-    print(f"{'维度':<14}{'一致率':>8}{'kappa':>9}{'人unknown':>11}{'模型unknown':>12}  判读")
-    print("-" * 78)
+    log(f"可比的帧：{len(common)}（人标 {len(human)} / 模型 {len(model)}）\n")
+    log(f"{'维度':<14}{'一致率':>8}{'kappa':>9}{'人unknown':>11}{'模型unknown':>12}  判读")
+    log("-" * 78)
 
     verdicts = []
     for axis, _values in AXES:
@@ -89,7 +102,7 @@ def main() -> None:
                 continue
             pairs.append((h, m))
         if not pairs:
-            print(f"{axis:<14}{'—':>8}   （没有可用数据）")
+            log(f"{axis:<14}{'—':>8}   （没有可用数据）")
             continue
 
         n = len(pairs)
@@ -112,7 +125,7 @@ def main() -> None:
             shown = f"{k:.2f}"
         verdicts.append((axis, k if k is not None else -1.0, verdict))
 
-        print(
+        log(
             f"{axis:<14}{agree:>7.0%}{shown:>9}{h_unknown:>10.0%}{m_unknown:>11.0%}  {verdict}"
         )
 
@@ -121,24 +134,30 @@ def main() -> None:
             confusion[h][m] += 1
         for h in sorted(confusion):
             cells = ", ".join(f"{m}={c}" for m, c in confusion[h].most_common())
-            print(f"      人标 {h:<11} → {cells}")
+            log(f"      人标 {h:<11} → {cells}")
 
-    print("\n" + "=" * 78)
-    print("怎么读这张表：")
-    print("  kappa ≥ 0.6  模型和人的判断高度一致 → 可以写进产品结论、可以直接答辩")
-    print("  0.4 ≤ k < 0.6 方向大致对但不能下结论 → 只说『可能』，不给判定")
-    print("  kappa < 0.4  基本是各自瞎猜 → 这类问题要从产品里删掉，别硬报")
-    print("")
-    print("unknown 占比高说明的是『看不清』，不是模型烂：")
-    print("  模型 unknown 高 + 人 unknown 低 → 拍摄质量/裁剪有问题，改取景引导")
-    print("  两边 unknown 都高 → 这批素材本身不可用，换机位重拍")
-    print("")
+    log("\n" + "=" * 78)
+    log("怎么读这张表：")
+    log("  kappa ≥ 0.6  模型和人的判断高度一致 → 可以写进产品结论、可以直接答辩")
+    log("  0.4 ≤ k < 0.6 方向大致对但不能下结论 → 只说『可能』，不给判定")
+    log("  kappa < 0.4  基本是各自瞎猜 → 这类问题要从产品里删掉，别硬报")
+    log("")
+    log("unknown 占比高说明的是『看不清』，不是模型烂：")
+    log("  模型 unknown 高 + 人 unknown 低 → 拍摄质量/裁剪有问题，改取景引导")
+    log("  两边 unknown 都高 → 这批素材本身不可用，换机位重拍")
+    log("")
     if verdicts:
         worst = min(verdicts, key=lambda x: x[1])
         best = max(verdicts, key=lambda x: x[1])
-        print(f"结论草案：最可信的是 {best[0]}（kappa {best[1]:.2f}），"
+        log(f"结论草案：最可信的是 {best[0]}（kappa {best[1]:.2f}），"
               f"最不可信的是 {worst[0]}（kappa {worst[1]:.2f}）。")
-        print("把这句连同上面的表一起交给主线，会直接进大创中期报告。")
+        log("把这句连同上面的表一起交给主线，会直接进大创中期报告。")
+
+    # 直接写文件，别让用户用 `>` 重定向——PowerShell 5.1 的 `>` 写的是 UTF-16，
+    # 生成的文件发出去经常打不开。这里统一写 UTF-8 BOM。
+    if args.report:
+        Path(args.report).write_text("\n".join(_LINES) + "\n", encoding="utf-8-sig")
+        print(f"\n报告已写入 {args.report}（UTF-8，Excel / 记事本都能直接打开）")
 
 
 if __name__ == "__main__":

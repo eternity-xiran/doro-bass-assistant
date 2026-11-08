@@ -67,11 +67,21 @@ python 2_make_annotation_sheet.py --index frames/index.csv --out annotations.csv
 ### 第 3 步：算出一致率
 
 ```powershell
-python 4_evaluate.py --human annotations.csv --model model_labels.csv
+python 4_evaluate.py --human annotations.csv --model model_labels.csv --report eval_report.txt
 ```
+
+`--report` 会顺手写一份报告文件（UTF-8，Excel/记事本都能打开）。
+**别用 `>` 重定向**——PowerShell 5.1 的 `>` 写的是 UTF-16，发出去经常打不开。
 
 （`model_labels.csv` 由 `3_label_with_model.py` 生成，需要等主线把函数部署好。
 在那之前，你可以先只做标注和下面第 5 步的像素测量，这两件事不依赖模型。）
+
+**顺便把像素也量了**（任务 2 要对比「普通机位 vs 特写」）：
+
+```powershell
+# 两组素材分别放 raw/普通 和 raw/特写，各自抽帧后再一起量
+python 5_hand_pixels.py --frames frames/普通 frames/特写 --out hand_pixels.csv
+```
 
 ---
 
@@ -83,7 +93,7 @@ python 4_evaluate.py --human annotations.csv --model model_labels.csv
 | `2_make_annotation_sheet.py` | 生成标注空表（自带填写说明） | 无 |
 | `3_label_with_model.py` | 同一批帧送模型打标 | 需要函数地址 |
 | `4_evaluate.py` | 一致率 / Cohen's kappa / 混淆矩阵 | 无 |
-| `5_hand_pixels.py` | MediaPipe 量手部像素尺度 | mediapipe |
+| `5_hand_pixels.py` | MediaPipe 量手部像素尺度，**支持多组对比** | mediapipe |
 
 每个脚本都有 `--help`。
 
@@ -96,7 +106,7 @@ python 4_evaluate.py --human annotations.csv --model model_labels.csv
 ```
 annotations.csv        ← 人工标注（核心产出）
 model_labels.csv       ← 模型标注
-eval_report.txt        ← 4_evaluate.py 的输出（重定向一下：python 4_evaluate.py > eval_report.txt）
+eval_report.txt        ← 4_evaluate.py 自动生成（加 --report，别用 > 重定向）
 hand_pixels.csv        ← 手部像素测量
 一句结论               ← 写进 README 末尾即可，见下面模板
 ```
