@@ -142,3 +142,5 @@ meoo-cloud-snapshot.json
 /tests/build-*
 # Expo 本地缓存（构建产物，不入库）
 /.expo/
+# functions serve 用的密钥文件
+.env.functions
