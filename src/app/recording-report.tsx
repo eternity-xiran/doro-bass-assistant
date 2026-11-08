@@ -28,7 +28,8 @@ import { advanceDrillLoop, startDrillLoop } from '../services/recording/timeline
 import type { DrillLoop } from '../services/recording/timeline';
 import { getRecordingJob, loadRecordingReport } from '../services/recording/job';
 import { signRecordingVideo } from '../services/recording/upload';
-import { canRefreshVideoUrl, chooseVideoSource } from '../services/recording/video-source';
+import { getCurrentUserId } from '../services/cloud';
+import { canRefreshVideoUrl, chooseVideoSource, deriveVideoPath } from '../services/recording/video-source';
 import { validateReport } from '../types/session';
 import type { AudioEvent, Drill, RecordingJob, SessionReport } from '../types/session';
 import { palette, radius, spacing, typography } from '../constants/theme';
@@ -334,17 +335,30 @@ export default function RecordingReportScreen() {
 
   /**
    * 播放地址：签名 URL 只有 1 小时有效期，落库之后必然过期。
-   * 所以报告里存的是 `videoPath`，每次打开都现场重签一次；老报告没有 path 才退回原地址。
+   * 所以报告里存的是 `videoPath`，每次打开都现场重签一次。
+   *
+   * 老报告（修复前落库的）没有 videoPath，只有过期的 videoUrl。
+   * 它们不是没救：对象键是按 `{userId}/{sessionId}/video.mp4` 固定布局的，
+   * 直接按布局反推一次就能重新签名——省掉"只能重录"。
    */
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const [signingVideo, setSigningVideo] = useState(false);
+  /** 最终拿到的对象路径（可能是反推出来的），错误提示据此判断能不能刷新 */
+  const [videoPathResolved, setVideoPathResolved] = useState<string | null>(null);
 
   const resolveVideoSrc = useCallback(async () => {
     if (report.source === 'mock') {
       setVideoSrc(chooseVideoSource({ source: 'mock' }));
       return;
     }
-    const path = report.videoPath;
+
+    let path: string | null = report.videoPath ?? null;
+    if (!canRefreshVideoUrl(path)) {
+      const uid = await getCurrentUserId();
+      path = deriveVideoPath(uid, report.sessionId);
+    }
+    setVideoPathResolved(path);
+
     let fresh: string | null = null;
     if (canRefreshVideoUrl(path)) {
       setSigningVideo(true);
@@ -499,7 +513,7 @@ export default function RecordingReportScreen() {
           <Card style={styles.videoErrorCard}>
             <Text style={styles.videoErrorText}>
               视频没加载出来：{videoError}
-              {canRefreshVideoUrl(report.videoPath)
+              {canRefreshVideoUrl(videoPathResolved)
                 ? '（多半是链接过期了，刷新一下就好）'
                 : '（这条报告没有存对象路径，只能重录）'}
             </Text>

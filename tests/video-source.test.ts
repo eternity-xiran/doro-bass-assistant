@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   canRefreshVideoUrl,
   chooseVideoSource,
+  deriveVideoPath,
   DEMO_VIDEO_SENTINEL,
 } from '../src/services/recording/video-source';
 
@@ -80,6 +81,26 @@ check('有 videoPath 的报告一定可以被"刷新链接重试"救回来', () 
     freshSignedUrl: 'https://new-sign/video.mp4',
   });
   assert.equal(recovered, 'https://new-sign/video.mp4');
+});
+
+
+/* ---------- 老报告：按固定布局反推路径 ---------- */
+
+check('反推路径：能拼出 {userId}/{sessionId}/video.mp4', () => {
+  assert.equal(deriveVideoPath('u-1', 's-9'), 'u-1/s-9/video.mp4');
+});
+
+check('反推路径：缺 userId 或 sessionId 时返回 null（不编路径）', () => {
+  assert.equal(deriveVideoPath(null, 's-9'), null);
+  assert.equal(deriveVideoPath('u-1', null), null);
+  assert.equal(deriveVideoPath('', 's-9'), null);
+  assert.equal(deriveVideoPath('u-1', ''), null);
+});
+
+check('反推出来的路径可以直接拿去重签（修复老报告的关键）', () => {
+  const path = deriveVideoPath('u-1', 's-9');
+  assert.notEqual(path, null);
+  assert.equal(canRefreshVideoUrl(path), true);
 });
 
 console.log('');

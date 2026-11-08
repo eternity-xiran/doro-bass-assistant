@@ -14,7 +14,7 @@ import { removeRecordingSession } from './upload';
 import { mergeJobLists } from './job-view';
 import type { JobStatus, RecordingJob, ReportSource, SessionReport } from '../../types/session';
 
-const LOCAL_JOBS_LIMIT = 20;
+const LOCAL_JOBS_LIMIT = 50;
 
 type JobRow = {
   id: string;

@@ -33,3 +33,20 @@ export function chooseVideoSource(params: VideoSourceInput): string | null {
 export function canRefreshVideoUrl(videoPath?: string | null): boolean {
   return typeof videoPath === 'string' && videoPath.length > 0;
 }
+
+/** 上传时视频固定叫这个名字（见 upload.ts 的路径拼装） */
+export const DEFAULT_VIDEO_FILE = 'video.mp4';
+
+/**
+ * 反推对象路径：老报告只存了过期的 videoUrl，没有 videoPath。
+ * 对象键是按 `{userId}/{sessionId}/video.mp4` 固定布局的，所以还能救回来。
+ * 拿不到 userId 或 sessionId 时返回 null（调用方退回原地址）。
+ */
+export function deriveVideoPath(
+  userId: string | null | undefined,
+  sessionId: string | null | undefined,
+  fileName: string = DEFAULT_VIDEO_FILE,
+): string | null {
+  if (!userId || !sessionId || !fileName) return null;
+  return `${userId}/${sessionId}/${fileName}`;
+}

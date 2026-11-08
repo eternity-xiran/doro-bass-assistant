@@ -1,5 +1,3 @@
-import '../embeddedAssetResolver';
-import { reportJsError } from '../jsErrorReporter';
 import { useEffect } from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -45,7 +43,6 @@ function installWebNativeErrorSuppressor(): void {
   const originalConsoleError = console.error.bind(console);
   console.error = (...args: unknown[]) => {
     if (isWebNativeModuleError(args)) {
-      reportJsError('web-suppressed-console.error', args, false);
       console.warn('[web-native-module-unavailable]', ...args);
       return;
     }

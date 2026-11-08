@@ -270,7 +270,10 @@ export default function ProfileScreen() {
         </Card>
 
         {/* 设置 */}
-        <SectionTitle title="陪练设置" />
+        {/* 长按标题 1 秒打开音准调试面板：真机上要调阈值，但不该出现在普通用户面前 */}
+        <Pressable onLongPress={() => setShowTuning(true)} delayLongPress={1000}>
+          <SectionTitle title="陪练设置" />
+        </Pressable>
         <Card style={styles.settingsCard}>
           {/* 三个选项需要整行宽度，放进 SettingRow 的右侧窄栏会挤成一团 */}
           <View style={styles.settingBlock}>
@@ -327,9 +330,11 @@ export default function ProfileScreen() {
               </View>
             </SettingRow>
           ) : null}
-          <SettingRow label="音准检测调试" hint="真机练习后微调清晰度阈值与窗口取样比例">
-            <Button small label="打开面板" variant="secondary" onPress={() => setShowTuning(true)} />
-          </SettingRow>
+          {__DEV__ ? (
+            <SettingRow label="音准检测调试" hint="真机练习后微调清晰度阈值与窗口取样比例">
+              <Button small label="打开面板" variant="secondary" onPress={() => setShowTuning(true)} />
+            </SettingRow>
+          ) : null}
           <SettingRow label="四弦调音器" hint="练前先把 E1 A1 D2 G2 调准，检测才可信">
             <Button small label="去调音" variant="secondary" onPress={() => router.push('/tuner')} />
           </SettingRow>
