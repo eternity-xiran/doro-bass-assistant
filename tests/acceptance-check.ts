@@ -36,6 +36,7 @@ import {
   FRAMES_PER_EVENT,
   MAX_BASELINE_FRAMES,
   MAX_EVENT_FRAMES,
+  MAX_FRAMES,
   planEventFrameTimes,
 } from '../src/services/recording/frame-extract';
 import { buildPostureEvents } from '../src/services/recording/posture-labels';
@@ -234,6 +235,36 @@ check('事件对齐：没有任何音频事件时只铺底，且铺底覆盖后�
 
 check('事件对齐：视频时长为 0 时返回空数组（不瞎猜）', () => {
   assert.deepEqual(planEventFrameTimes(EVENTS, 0), []);
+});
+
+/* ---------- 全程覆盖：不能只有事件点被看见 ---------- */
+
+check('全程覆盖：3 分钟零事件时，铺底不少于 15 帧', () => {
+  // 弹得越准事件越少，如果铺底也少，"弹得很好但全程手型错"就完全不可见
+  const out = planEventFrameTimes([], 180_000);
+  assert.ok(out.length >= 15, `只有 ${out.length} 帧，盲区太大`);
+});
+
+check('全程覆盖：铺底帧之间的空隙不超过 15 秒', () => {
+  const out = planEventFrameTimes([], 180_000).filter((f) => f.window === 'baseline');
+  for (let i = 1; i < out.length; i += 1) {
+    const gap = out[i].tMs - out[i - 1].tMs;
+    assert.ok(gap <= 15_000, `第 ${i} 段空了 ${gap}ms`);
+  }
+});
+
+check('全程覆盖：有事件时总帧数不超过 MAX_FRAMES 预算', () => {
+  const out = planEventFrameTimes(EVENTS, 180_000);
+  assert.ok(out.length <= MAX_FRAMES, `总帧数 ${out.length} 超过预算 ${MAX_FRAMES}`);
+  assert.ok(out.filter((f) => f.window === 'event').length <= MAX_EVENT_FRAMES);
+});
+
+check('全程覆盖：事件只有 1 个时，剩余预算全部给铺底', () => {
+  const one = planEventFrameTimes([EVENTS[0]], 180_000);
+  const baseline = one.filter((f) => f.window === 'baseline').length;
+  const event = one.filter((f) => f.window === 'event').length;
+  assert.equal(event, FRAMES_PER_EVENT);
+  assert.ok(baseline >= 18, `只有 ${baseline} 帧铺底，预算没给到位`);
 });
 
 /* ---------- 按事件分组合段（本轮新增） ---------- */
