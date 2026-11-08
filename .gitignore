@@ -146,8 +146,8 @@ meoo-cloud-snapshot.json
 .env.functions
 
 # 视觉评测的原始数据（视频与抽出来的帧太大，不入库）
-/vision/raw/
-/vision/frames/
-/vision/.venv/
-/vision/__pycache__/
+/视觉评测包/raw/
+/视觉评测包/frames/
+/视觉评测包/.venv/
+/视觉评测包/__pycache__/
 
