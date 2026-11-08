@@ -241,8 +241,6 @@ export interface UserSettings {
   voiceOn: boolean;
   defaultBpm: number;
   dailyMinutes: number;
-  /** 每次打开摄像头前是否弹出摆放角度引导（关闭后仅首次授权时提示一次） */
-  cameraGuideOn: boolean;
   /** AI 姿势检查间隔（拍数），越小观察越连续、请求压力越大 */
   postureCheckBeats: number;
   /** 是否开启每日练习提醒（设备本地通知） */

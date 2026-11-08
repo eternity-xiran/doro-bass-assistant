@@ -52,8 +52,7 @@ export async function fetchCloudSettings(userId: string): Promise<UserSettings |
     voiceOn: row.voice_on !== false,
     defaultBpm: typeof row.default_bpm === 'number' ? row.default_bpm : 60,
     dailyMinutes: typeof row.daily_minutes === 'number' ? row.daily_minutes : 15,
-    // 云端 user_settings 尚无这两列，摆放引导与检查间隔以本机设置为准
-    cameraGuideOn: true,
+    // 云端 user_settings 尚无检查间隔这两列，以本机设置为准
     postureCheckBeats: 2,
     // 每日提醒是设备本地通知，只存在于本机，不跟云端走
     reminderOn: false,

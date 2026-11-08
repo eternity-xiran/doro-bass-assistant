@@ -77,7 +77,6 @@ const DEFAULT_SETTINGS: UserSettings = {
   voiceOn: true,
   defaultBpm: 60,
   dailyMinutes: 15,
-  cameraGuideOn: true,
   postureCheckBeats: 8,
   reminderOn: false,
   reminderHour: 19,
@@ -85,8 +84,8 @@ const DEFAULT_SETTINGS: UserSettings = {
 
 /**
  * 读取设置并补齐新增字段。
- * localStorage 里可能是旧版本的四字段快照，直接返回会让 cameraGuideOn /
- * postureCheckBeats 变成 undefined（布尔判断与取模都会出问题）。
+ * localStorage 里可能是旧版本的四字段快照，直接返回会让 postureCheckBeats
+ * 变成 undefined（取模会出问题）。
  */
 export function loadSettings(): UserSettings {
   const raw = storage.get<Partial<UserSettings>>(STORAGE_KEYS.settings, DEFAULT_SETTINGS);
@@ -95,7 +94,6 @@ export function loadSettings(): UserSettings {
   return {
     ...DEFAULT_SETTINGS,
     ...raw,
-    cameraGuideOn: raw?.cameraGuideOn !== false,
     // 旧版本存的是 1~8 拍的「AI 观察间隔」，语义已改为「取景自检间隔」；
     // 旧值低于新下限时统一回到默认值，避免每次练习疯狂抓拍把手机拍烫
     postureCheckBeats:
