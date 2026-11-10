@@ -151,3 +151,6 @@ meoo-cloud-snapshot.json
 /视觉评测包/.venv/
 /视觉评测包/__pycache__/
 
+# 打包产物（文件夹本身已入库，zip 只是给他发人用的副本）
+*.zip
+
