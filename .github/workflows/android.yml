@@ -36,10 +36,19 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+          # 不开 cache: pnpm —— 它要求 setup-node 执行时 pnpm 已在 PATH 上，
+          # 顺序稍有出入就会以「Unable to locate executable file: pnpm」失败，
+          # 而且报错信息完全看不出是这个原因。省下的那点时间不值得这个坑。
+
+      - name: Environment check
+        run: |
+          echo "node  $(node --version)"
+          echo "pnpm  $(pnpm --version)"
+          echo "java  $(java -version 2>&1 | head -1)"
+          echo "arch  $(uname -m)"
 
       - name: Setup JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
