@@ -229,6 +229,49 @@ export async function flushUnsynced(): Promise<number> {
   return ok;
 }
 
+/* ------------------------- 静默补传 ------------------------- */
+
+/** 单飞：同一时刻只允许一个补传在跑，避免点两下并发写同一条记录 */
+let quietFlushPromise: Promise<number> | null = null;
+/** 两次自动补传之间至少隔这么久，别每次保存都立刻打网络 */
+const QUIET_FLUSH_MIN_INTERVAL_MS = 15_000;
+let lastQuietFlushAt = 0;
+
+/**
+ * 静默补传：把本机还没上传的练习记录推上去。
+ *
+ * 为什么是 fire-and-forget：
+ *   保存练习是本地动作，不该被网络拖住；失败也不该弹错——
+ *   用户不关心"后台同步失败了"，他下次打开 App 再补就行。
+ *   失败的记录会留在 `practice_sessions.synced = 0` 里，永远不会丢。
+ *
+ * 触发点：保存练习后、App 启动、从后台回到前台。
+ * 手动入口仍在「我的 → 同步未上传记录」（那条走 flushUnsynced，会弹结果）。
+ */
+export async function syncPendingQuietly(reason: string, force = false): Promise<number> {
+  if (quietFlushPromise) return quietFlushPromise;
+
+  const now = Date.now();
+  if (!force && now - lastQuietFlushAt < QUIET_FLUSH_MIN_INTERVAL_MS) return 0;
+  lastQuietFlushAt = now;
+
+  quietFlushPromise = (async () => {
+    try {
+      const n = await flushUnsynced();
+      if (n > 0) console.info(`[sync] 静默补传 ${n} 条（${reason}）`);
+      return n;
+    } catch (e) {
+      // 网络抖动、后端没起来都走这里：不打扰用户，下次再试
+      console.warn('[sync] 静默补传失败，记录留在队列里', reason, e);
+      return 0;
+    } finally {
+      quietFlushPromise = null;
+    }
+  })();
+
+  return quietFlushPromise;
+}
+
 export async function upsertProgress(userId: string, progress: LessonProgress): Promise<void> {
   const { error } = await supabase
     .from('user_progress')

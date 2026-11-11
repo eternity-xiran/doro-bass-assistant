@@ -14,6 +14,7 @@ import { cancelDailyReminder, scheduleDailyReminder } from '../../services/remin
 import { loadProgress } from '../../services/progress-store';
 import { subscribeScope, syncScopeNow } from '../../services/account-scope';
 import { purgeAllRecords } from '../../services/data-purge';
+import { exportAndShareLocalData } from '../../services/data-export';
 import { ALL_LESSONS } from '../../constants/course-data';
 import { palette, radius, scoreColor, spacing, typography } from '../../constants/theme';
 import type { AlertLevel, LessonProgress, PracticeSessionRecord, UserSettings } from '../../types/bass';
@@ -342,6 +343,22 @@ export default function ProfileScreen() {
 
         <View style={styles.actions}>
           <Button label="同步未上传记录" variant="secondary" onPress={() => void doSync()} icon={<Icon name="refresh" size={18} color={palette.text} />} />
+          <Button
+            label="导出本机数据（JSON）"
+            variant="secondary"
+            onPress={() => {
+              void exportAndShareLocalData().then((res) => {
+                if (res.ok) {
+                  Alert.alert(
+                    '已导出',
+                    `练习 ${res.counts.sessions} 条 · 实时练习 ${res.counts.liveRuns} 条 · 进度 ${res.counts.progress} 条`,
+                  );
+                } else {
+                  Alert.alert('导出失败', res.message);
+                }
+              });
+            }}
+          />
           {userId ? (
             <Button label="退出登录" variant="ghost" onPress={async () => {
               const { supabase } = await import('../../supabase/client');

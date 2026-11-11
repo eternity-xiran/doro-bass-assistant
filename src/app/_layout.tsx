@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { View, Text, StyleSheet, Platform } from 'react-native';
+import { AppState, View, Text, StyleSheet, Platform } from 'react-native';
 import { initAccountScope } from '../services/account-scope';
+import { syncPendingQuietly } from '../services/cloud';
 
 type WebRuntimeGlobal = typeof globalThis & {
   __ONEDAY_WEB_NATIVE_ERROR_SUPPRESSOR_INSTALLED__?: boolean;
@@ -114,6 +115,16 @@ export default function RootLayout() {
   // 启动先确认当前账号作用域，本机练习/问答/进度都按它隔离
   useEffect(() => {
     void initAccountScope();
+  }, []);
+
+  // 静默补传：启动一次，之后每次回到前台一次。
+  // 练完就关 App 的记录、上次网络不好的记录，都会在这里补上去。
+  useEffect(() => {
+    void syncPendingQuietly('app-start');
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void syncPendingQuietly('foreground');
+    });
+    return () => sub.remove();
   }, []);
 
   return (

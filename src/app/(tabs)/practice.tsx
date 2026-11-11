@@ -21,7 +21,7 @@ import { saveSession } from '../../services/local-store';
 import { loadProgressMap, recordSessionProgress } from '../../services/progress-store';
 import { adoptMediaFile } from '../../services/account-files';
 import { clearDraft, loadDraft, saveDraft } from '../../services/practice-draft';
-import { getCurrentUserId } from '../../services/cloud';
+import { getCurrentUserId, syncPendingQuietly } from '../../services/cloud';
 import { computeOverall } from '../../services/rhythm-score';
 import { palette, radius, spacing, typography } from '../../constants/theme';
 import type { PracticeDraft, PracticeSessionRecord } from '../../types/bass';
@@ -184,6 +184,8 @@ export default function PracticeScreen() {
           startedAt: Date.now() - result.elapsedSec * 1000,
         };
         await saveSession(record);
+        // 存完就静默补传：用户无感，失败留在队列里下次再试
+        void syncPendingQuietly('save-session');
         // 更新课程进度
         recordSessionProgress(record);
         // 这次练完了，草稿不再需要
