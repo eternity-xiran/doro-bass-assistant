@@ -64,6 +64,8 @@ export function track(event: TelemetryEvent, props?: TelemetryProps): void {
   if (!telemetryEnabled()) return;
   try {
     const payload = JSON.stringify({
+      // 阿里云 FC 网关会吃掉路径，服务端靠这个字段路由
+      type: 'track',
       event,
       device: getDeviceId(),
       appVersion: process.env.EXPO_PUBLIC_APP_VERSION || '1.0.0',

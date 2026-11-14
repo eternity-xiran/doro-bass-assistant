@@ -69,6 +69,8 @@ export async function aiChat(params: AiChatParams): Promise<AiChatResult> {
       headers,
       // stream: false —— 手机上做流式聚合没有收益，反而多一层解析
       body: JSON.stringify({
+        // 代理模式下服务端靠 type 路由（网关会吃掉路径）
+        ...(route === 'proxy' ? { type: 'ai' } : {}),
         model: params.model || cfg.model,
         messages,
         stream: false,

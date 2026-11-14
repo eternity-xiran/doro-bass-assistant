@@ -149,10 +149,22 @@ exports.handler = async (reqEvent, respOrContext) => {
   const path = (req.path || '').split('?')[0];
   const body = parseJson(await req.readBody());
 
+  // 阿里云 FC 的网关可能把路径吃掉（实测收到的是 "/"），所以不能只靠 path 路由。
+  // 优先用请求体里的 type 字段，path 只作为直连时的兜底。
+  const route =
+    typeof body.type === 'string'
+      ? body.type
+      : path.includes('track')
+        ? 'track'
+        : path.includes('ai')
+          ? 'ai'
+          : '';
+  console.log(JSON.stringify({ __topic__: 'route', path, route, method: req.method }));
+
   let result;
-  if (path.endsWith('/track')) result = handleTrack(body, req.headers);
-  else if (path.endsWith('/ai')) result = await handleAi(body);
-  else result = reply(404, { error: '未知路由，可用：POST /track, POST /ai' });
+  if (route === 'track') result = handleTrack(body, req.headers);
+  else if (route === 'ai') result = await handleAi(body);
+  else result = reply(404, { error: '未知路由：请在请求体里加 type:"track" 或 type:"ai"' });
 
   // HTTP 触发器形态：直接写 response
   if (req.raw && respOrContext && respOrContext.setHeader) {
