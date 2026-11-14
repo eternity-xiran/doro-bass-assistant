@@ -105,6 +105,21 @@ jobs:
           echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
           grep -n "reactNativeArchitectures" android/gradle.properties
 
+      # 原生编译失败最常见的原因就三个：NDK 没装 / 内存不够 / 磁盘满。
+      # 把这三样先打出来，下次失败不用再猜。
+      - name: Check native toolchain
+        run: |
+          echo "--- 磁盘 ---"
+          df -h / /home/runner 2>/dev/null | sed 's/^/  /'
+          echo "--- 内存 ---"
+          free -h | sed 's/^/  /'
+          echo "--- NDK ---"
+          ls "$ANDROID_HOME/ndk" 2>/dev/null | sed 's/^/  /' || echo "  (没有 NDK 目录)"
+          echo "--- CMake ---"
+          ls "$ANDROID_HOME/cmake" 2>/dev/null | sed 's/^/  /' || echo "  (没有 CMake 目录)"
+          echo "--- gradle.properties 关键项 ---"
+          grep -E "reactNativeArchitectures|org.gradle.jvmargs|newArchEnabled" android/gradle.properties | sed 's/^/  /'
+
       - name: Build release APK
         working-directory: android
         run: ./gradlew assembleRelease --no-daemon --stacktrace
