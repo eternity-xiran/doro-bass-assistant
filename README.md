@@ -58,7 +58,10 @@ GitHub Actions 里对应两个 Repository Secret：`EXPO_PUBLIC_SUPABASE_URL`、
 | `bass-coach-ai` | 复盘点评 / 教练问答 / 旧姿势复核 |
 | `bass-motion-analyze` | 逐帧姿势标签（返回 MediaPipe 形状的结构化结果） |
 
-两个函数目前都指向原平台的 AI 网关（`api.meoo.host`）。迁移时把它们各自文件顶部的 `MEOO_AI_BASE_URL` 与 key 环境变量换成自己的模型供应商即可，其余逻辑不用动。
+两个函数目前都指向原平台的 AI 网关（`api.meoo.host`）。迁移时改各自文件顶部的
+`AI_CHAT_URL` 常量与 `MEOO_PROJECT_API_KEY` 环境变量即可，其余逻辑不用动。
+
+⚠️ **改函数源码不等于线上生效**，必须重新 deploy。详见 [部署边缘函数](docs/部署边缘函数.md)。
 
 ## 目录
 
@@ -76,12 +79,24 @@ migrations/       Supabase DDL
 .github/          CI：自动构建 APK
 ```
 
+## 文档
+
+| 文档 | 什么时候看 |
+|---|---|
+| [从零到 APK](docs/从零到APK.md) | 建 Supabase、配 Secrets、下安装包 |
+| [部署边缘函数](docs/部署边缘函数.md) | 改提示词后怎么让它生效 |
+| [真机验收清单](docs/真机验收清单.md) | 装机后要亲手验的三件事 |
+| [查看测试数据](docs/查看测试数据.md) | 数据存在哪、怎么查 |
+| [supabase-初始化.sql](docs/supabase-初始化.sql) | 一次贴完的建表脚本 |
+
 ## 技术栈
 
 Expo 56 · React Native 0.85 · React 19 · TypeScript 6（strict）· expo-router · Supabase · Deno Edge Functions · expo-video（抽帧）· expo-audio（实时 PCM）
 
 ## 已知状态
 
-- 报告里的姿势分析目前是「客户端抽帧 → 云端视觉模型出标签」，不是端上关键点
-- 录像上传把整个文件读进内存，1080p 长录像有 OOM 风险（待修）
+- 报告里的姿势分析是「客户端抽帧 → 云端视觉模型出标签」，不是端上关键点；
+  抽帧已改为事件对齐（±1 秒 / 每事件 5 帧）+ 全程铺底（约每 8 秒一帧）
+- 录像录制钉死 720p / 2 Mbps（3 分钟约 45 MB），但**上传仍把整段读进内存**，
+  峰值约文件大小的 2–3 倍，低端机有 OOM 风险（待改分片上传）
 - 未接入服务端 Python 管线；离线高帧率分析是下一步
