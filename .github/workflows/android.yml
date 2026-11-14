@@ -13,6 +13,12 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    # 只改文档不触发构建：一次 Android 构建要 10–50 分钟（免费 runner 还要排队），
+    # 为了改一段 README 烧掉这么多分钟不值得。要出包就手动 Run workflow。
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '.github/workflows/**'
   workflow_dispatch:
 
 permissions:
