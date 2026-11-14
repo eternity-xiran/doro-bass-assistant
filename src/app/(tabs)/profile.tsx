@@ -6,6 +6,7 @@ import SafeView from '../../components/SafeView';
 import { Button, Card, SectionTitle, Segmented, Tag } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import PitchTuningPanel from '../../components/PitchTuningPanel';
+import AiSettingsPanel from '../../components/AiSettingsPanel';
 import { ScoreRing } from '../../components/ScoreRing';
 import { listSessions } from '../../services/local-store';
 import { flushUnsynced, getCurrentUserId } from '../../services/cloud';
@@ -26,6 +27,7 @@ export default function ProfileScreen() {
   const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
   const [showLogin, setShowLogin] = useState(false);
   const [showTuning, setShowTuning] = useState(false);
+  const [showAi, setShowAi] = useState(false);
     const [progress, setProgress] = useState<LessonProgress[]>(() => loadProgress());
   const [purging, setPurging] = useState(false);
 
@@ -331,6 +333,9 @@ export default function ProfileScreen() {
               </View>
             </SettingRow>
           ) : null}
+          <SettingRow label="AI 设置" hint="填自己的模型 key；不填则「看画面」不可用，其余功能正常">
+            <Button small label="配置" variant="secondary" onPress={() => setShowAi(true)} />
+          </SettingRow>
           {__DEV__ ? (
             <SettingRow label="音准检测调试" hint="真机练习后微调清晰度阈值与窗口取样比例">
               <Button small label="打开面板" variant="secondary" onPress={() => setShowTuning(true)} />
@@ -405,6 +410,7 @@ export default function ProfileScreen() {
         }}
       />
       <PitchTuningPanel visible={showTuning} onClose={() => setShowTuning(false)} />
+      <AiSettingsPanel visible={showAi} onClose={() => setShowAi(false)} />
     </SafeView>
   );
 }
