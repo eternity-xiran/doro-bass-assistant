@@ -51,7 +51,7 @@ GitHub Actions 里对应两个 Repository Secret：`EXPO_PUBLIC_SUPABASE_URL`、
 
 ## AI 云函数
 
-`functions/` 下两个 Deno Edge Function：
+`supabase/functions/` 下两个 Deno Edge Function：
 
 | 函数 | 作用 |
 |---|---|
@@ -74,7 +74,7 @@ src/
 ├─ types/         领域契约（session.ts 是双轨报告的数据结构）
 ├─ utils/         音高工具与存储
 └─ supabase/      客户端（本仓库自行维护）
-functions/        Deno Edge Functions
+supabase/functions/  Deno Edge Functions
 migrations/       Supabase DDL
 .github/          CI：自动构建 APK
 ```

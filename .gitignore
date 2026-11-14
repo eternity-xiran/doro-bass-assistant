@@ -153,4 +153,5 @@ meoo-cloud-snapshot.json
 
 # 打包产物（文件夹本身已入库，zip 只是给他发人用的副本）
 *.zip
-
+# supabase CLI 的本地状态（link 生成，含项目 ref，不入库）
+/supabase/.temp/

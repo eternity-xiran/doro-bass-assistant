@@ -134,5 +134,5 @@ Project Settings → **API**
 | 想做什么 | 改哪里 |
 |---|---|
 | 换成另一个 Supabase | 改 ③ 的两个 Secret → 重新构建 |
-| 改 AI 提示词 | 改 `functions/bass-coach-ai/index.ts` → **重新部署函数**，不用重打 APK（见 `部署边缘函数.md`） |
+| 改 AI 提示词 | 改 `supabase/functions/bass-coach-ai/index.ts` → **重新部署函数**，不用重打 APK（见 `部署边缘函数.md`） |
 | 改 App 界面 | 改 `src/**` → push → CI 自动出 APK |
