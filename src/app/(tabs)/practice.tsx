@@ -23,6 +23,7 @@ import { adoptMediaFile } from '../../services/account-files';
 import { clearDraft, loadDraft, saveDraft } from '../../services/practice-draft';
 import { getCurrentUserId, syncPendingQuietly } from '../../services/cloud';
 import { computeOverall } from '../../services/rhythm-score';
+import { track } from '../../services/telemetry';
 import { palette, radius, spacing, typography } from '../../constants/theme';
 import type { PracticeDraft, PracticeSessionRecord } from '../../types/bass';
 
@@ -147,6 +148,7 @@ export default function PracticeScreen() {
       Speech.stop();
 
       if (result && result.elapsedSec > 3) {
+        track('practice_done', { durationSec: result.elapsedSec, accuracy: result.accuracyScore });
         // 总分：节奏没测到就只用音准，不拿 0 顶替（避免"没测也扣 40%"）
         const overall = computeOverall(result.accuracyScore, result.rhythmScore);
         const record: PracticeSessionRecord = {

@@ -5,6 +5,7 @@ import { AppState, View, Text, StyleSheet, Platform } from 'react-native';
 import { initAccountScope } from '../services/account-scope';
 import { syncPendingQuietly } from '../services/cloud';
 import { probeBackend } from '../services/backend-health';
+import { track } from '../services/telemetry';
 import { OfflineBanner } from '../components/OfflineBanner';
 
 type WebRuntimeGlobal = typeof globalThis & {
@@ -124,6 +125,7 @@ export default function RootLayout() {
   // 探一次后端：探不通就进本地模式，后续所有云端请求立刻失败而不是干等超时
   useEffect(() => {
     void probeBackend();
+    track('app_open');
   }, []);
 
   // 静默补传：启动一次，之后每次回到前台一次。

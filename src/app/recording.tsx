@@ -32,6 +32,7 @@ import {
 import { removeRecordingObjects, uploadRecordingFiles } from '../services/recording/upload';
 import type { UploadStage } from '../services/recording/upload';
 import { buildLocalAudioReport } from '../services/recording/local-report';
+import { track } from '../services/telemetry';
 import { putLocalReport } from '../services/recording/local-report-store';
 import { trackRecordingMedia } from '../services/account-files';
 import { ALL_LESSONS } from '../constants/course-data';
@@ -277,6 +278,11 @@ export default function RecordingScreen() {
         return;
       }
 
+      track('recording_done', {
+        durationSec: Math.round(clip.durationMs / 1000),
+        frames: (result.report.frames ?? []).length,
+        audioEvents: result.report.audioEvents.length,
+      });
       const saved = jobId ? await saveRecordingReport(jobId, result.report) : false;
       setFlow({ phase: 'done' });
 

@@ -58,4 +58,6 @@ export const STORAGE_KEYS = {
   aiApiKey: 'bass.ai.apiKey',
   aiChatUrl: 'bass.ai.chatUrl',
   aiModel: 'bass.ai.model',
+  // 匿名设备 id（埋点用，随机生成，不含任何硬件信息）
+  deviceId: 'bass.telemetry.deviceId',
 } as const;
