@@ -17,7 +17,11 @@
  * 换供应商只改这一行——比如换成阿里云百炼就是
  * 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions'
  */
-const AI_CHAT_URL = 'https://api.meoo.host/meoo-ai/compatible-mode/v1/chat/completions';
+const AI_CHAT_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions';
+/**
+ * 视觉模型名。这个函数要把录像抽出来的画面发给模型看，
+ * **必须是能读图的模型**——纯文本模型（如 deepseek 系列）收到 base64 图片会直接报错。
+ */
 const MODEL = 'qwen3-vl-plus';
 /** 一次最多看这么多帧：再多容易让模型把顺序弄乱 */
 const MAX_FRAMES = 8;

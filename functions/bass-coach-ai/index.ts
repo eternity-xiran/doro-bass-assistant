@@ -19,7 +19,10 @@
  * 换供应商只改这一行——比如换成阿里云百炼就是
  * 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions'
  */
-const AI_CHAT_URL = 'https://api.meoo.host/meoo-ai/compatible-mode/v1/chat/completions';
+const AI_CHAT_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions';
+
+/** 视觉模型名：复盘点评要看抓拍照片，所以同样必须是能读图的模型 */
+const MODEL = 'qwen3-vl-plus';
 
 type ChatMessage = {
   role: 'system' | 'user' | 'assistant';
@@ -69,7 +72,7 @@ async function resolveServiceAK(req: Request): Promise<string> {
     Deno.env.get('MEOO_PROJECT_API_KEY') || '';
 }
 
-async function callMeooAI(
+async function callAI(
   serviceAK: string,
   model: string,
   messages: ChatMessage[],
@@ -158,7 +161,7 @@ Deno.serve(async (req) => {
           ok: true,
           function: functionName,
           promptVersion: PROMPT_VERSION,
-          model: 'qwen3-vl-plus',
+          model: MODEL,
           hasNoFabricationRule: POSTURE_SYSTEM_PROMPT.includes('没有出现的字段代表这次没有测量'),
         }),
         { headers: { 'Content-Type': 'application/json' } },
@@ -193,7 +196,7 @@ Deno.serve(async (req) => {
 
     console.info(`[${functionName}] request ${requestId} mode=${mode} msgs=${messages.length}`);
 
-    const upstream = await callMeooAI(serviceAK, 'qwen3-vl-plus', messages);
+    const upstream = await callAI(serviceAK, MODEL, messages);
     console.info(
       `[${functionName}] upstream ${requestId} status=${upstream.status} durationMs=${Date.now() - startTime}`,
     );
