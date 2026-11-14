@@ -26,6 +26,7 @@ import { ensureMetronomeTrack } from '../services/recording/metronome-file';
 import { fetchLiveRunsFromCloud, listLiveRuns, newLiveRunId, saveLiveRun } from '../services/live-store';
 import type { LiveRunRecord } from '../services/live-store';
 import { getScopeUserId } from '../services/account-scope';
+import { track } from '../services/telemetry';
 import {
   describePositionHistory,
   maskStatesForMode,
@@ -235,7 +236,15 @@ export default function LivePracticeScreen() {
       attempts: run.summary.attempts,
       createdAt: Date.now(),
     })
-      .then(() => setSavedId(id))
+      .then(() => {
+        setSavedId(id);
+        // 埋点：只记次数与结果，不记任何内容
+        track('live_practice_done', {
+          interruptions: run.summary.interruptions,
+          attempts: run.summary.attempts.length,
+          accuracy: run.summary.lastAccuracy ?? 0,
+        });
+      })
       .catch((e: unknown) => console.warn('[live] 保存本次练习失败', e));
   }, [run.phase, run.summary, lesson, bpm]);
 

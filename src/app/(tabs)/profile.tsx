@@ -16,6 +16,7 @@ import { loadProgress } from '../../services/progress-store';
 import { subscribeScope, syncScopeNow } from '../../services/account-scope';
 import { purgeAllRecords } from '../../services/data-purge';
 import { exportAndShareLocalData } from '../../services/data-export';
+import { track } from '../../services/telemetry';
 import { ALL_LESSONS } from '../../constants/course-data';
 import { palette, radius, scoreColor, spacing, typography } from '../../constants/theme';
 import type { AlertLevel, LessonProgress, PracticeSessionRecord, UserSettings } from '../../types/bass';
@@ -353,6 +354,7 @@ export default function ProfileScreen() {
             variant="secondary"
             onPress={() => {
               void exportAndShareLocalData().then((res) => {
+        if (res.ok) track('export_done', { sessions: res.counts.sessions, liveRuns: res.counts.liveRuns });
                 if (res.ok) {
                   Alert.alert(
                     '已导出',
