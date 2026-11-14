@@ -24,6 +24,7 @@ const suites = [
   ['video-source', 'video-source.test.js'],
   ['job-view', 'job-view.test.js'],
   ['backend-mode', 'backend-mode.test.js'],
+  ['ai', 'ai.test.js'],
 ];
 
 let failed = 0;

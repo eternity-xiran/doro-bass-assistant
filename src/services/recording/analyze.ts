@@ -11,7 +11,7 @@
 import { Platform } from 'react-native';
 import { createVideoPlayer, type VideoPlayer } from 'expo-video';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
-import { supabase, supabaseUrl } from '../../supabase/client';
+import { supabase } from '../../supabase/client';
 import { getCurrentUserId } from '../cloud';
 import type { FramePostureLabel, PostureFrame, SessionReport } from '../../types/session';
 import { RECORDING_BUCKET } from './upload';
@@ -25,9 +25,12 @@ import {
 import { buildPostureEvents, describePostureEvent } from './posture-labels';
 import { buildAudioEvents, describeAudioEvent, type JudgedNote } from './audio-events';
 import { drillForEvent, isSyncFailed } from './timeline';
+import { aiChat, extractJsonObject } from '../ai/client';
+import { buildFrameUserText, FRAME_SYSTEM_PROMPT } from '../ai/prompts';
+import { hasAiKey } from '../ai/config';
 
 const SIGNED_URL_TTL_SEC = 3600;
-const FUNCTION_NAME = 'bass-motion-analyze';
+// 画面分析已改为直连模型（见 services/ai），不再经过 Edge Function
 const FRAME_TIMEOUT_MS = 90_000;
 
 export type AnalyzeStage = 'extract' | 'upload' | 'analyze';
@@ -201,36 +204,32 @@ async function requestLabels(batch: ExtractedFrame[]): Promise<Map<number, RawLa
   for (const frame of batch) result.set(frame.index, null);
 
   try {
-    const response = await fetch(`${supabaseUrl}/functions/v1/${FUNCTION_NAME}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        frames: batch.map((f) => ({
-          index: f.index,
-          tMs: f.tMs,
-          image: `data:image/jpeg;base64,${f.base64}`,
-        })),
-      }),
-      signal: AbortSignal.timeout(FRAME_TIMEOUT_MS),
+    // 直连模型：帧是 base64 直接发的，不经过任何对象存储，也就不需要后端
+    const reply = await aiChat({
+      system: FRAME_SYSTEM_PROMPT,
+      userText: buildFrameUserText(batch.map((f) => ({ tMs: f.tMs }))),
+      images: batch.map((f) => `data:image/jpeg;base64,${f.base64}`),
+      timeoutMs: FRAME_TIMEOUT_MS,
     });
 
-    if (!response.ok) {
-      console.warn('[recording] 逐帧分析返回异常', response.status);
+    if (!reply.ok) {
+      console.warn('[recording] 逐帧分析失败', reply.kind, reply.error);
       return result;
     }
 
-    const json = asRecord(await response.json());
-    const items = Array.isArray(json.results) ? json.results : [];
-    for (const item of items) {
-      const obj = asRecord(item);
-      const index = typeof obj.index === 'number' ? obj.index : -1;
-      if (index < 0 || !result.has(index)) continue;
-      const label = normalizeLabel(obj.label, 0);
+    const parsed = extractJsonObject(reply.text);
+    const frames = parsed && Array.isArray(parsed.frames) ? parsed.frames : [];
+    for (let i = 0; i < frames.length; i += 1) {
+      const obj = asRecord(frames[i]);
+      // index 以模型给的为准；没给就按顺序对位
+      const index = typeof obj.index === 'number' ? obj.index : i;
+      if (!result.has(index)) continue;
+      const label = normalizeLabel(obj, 0);
       result.set(index, label ? { ...label } : null);
     }
   } catch (e) {
     // 超时不等于「没问题」：这一批全部留空，报告页会明说这段没看成
-    console.warn('[recording] 逐帧分析失败', e);
+    console.warn('[recording] 逐帧分析异常', e);
   }
   return result;
 }
@@ -251,8 +250,13 @@ export async function analyzeRecording(input: AnalyzeInput): Promise<AnalyzeResu
   }
 
   const userId = await getCurrentUserId();
-  if (!userId) {
-    return { ok: false, stage: 'upload', message: '未登录账号，画面没法送去分析。录像和音频复盘仍然可以看。' };
+  // 画面分析直连模型，不再依赖登录；只有缩略图上传需要账号（未登录就跳过，报告里那块显示占位）
+  if (!hasAiKey()) {
+    return {
+      ok: false,
+      stage: 'upload',
+      message: '还没有配置 AI key：先填一次，或这次只用纯本地音频报告。',
+    };
   }
 
   // 0. 音频轨先算：抽帧要看哪几秒，由音频问题点决定，顺序不能反
@@ -283,12 +287,16 @@ export async function analyzeRecording(input: AnalyzeInput): Promise<AnalyzeResu
     return failure('extract', e);
   }
 
-  // 2. 缩略图上传（失败不阻断，报告里那块显示占位）
+  // 2. 缩略图上传（未登录或失败都不阻断，报告里那块显示占位）
   const thumbnails = new Map<number, string | undefined>();
-  for (let i = 0; i < extracted.length; i += 1) {
-    const url = await uploadThumbnail(userId, input.sessionId, extracted[i]);
-    thumbnails.set(extracted[i].index, url);
-    input.onProgress?.({ stage: 'upload', done: i + 1, total: extracted.length });
+  if (userId) {
+    for (let i = 0; i < extracted.length; i += 1) {
+      const url = await uploadThumbnail(userId, input.sessionId, extracted[i]);
+      thumbnails.set(extracted[i].index, url);
+      input.onProgress?.({ stage: 'upload', done: i + 1, total: extracted.length });
+    }
+  } else {
+    input.onProgress?.({ stage: 'upload', done: extracted.length, total: extracted.length });
   }
 
   // 3. 逐批问模型

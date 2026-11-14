@@ -1,0 +1,106 @@
+/**
+ * 直连 AI（OpenAI 兼容的 /chat/completions）。
+ *
+ * 不经过任何自建后端：抽帧 base64 → 这里 → 模型。
+ * 以后要挡 key，把 config.chatUrl 换成自己的转发代理即可，这里不用改。
+ */
+import { readAiConfig } from './config';
+import { extractJsonObject } from './json';
+
+export { extractJsonObject };
+
+export type AiChatResult =
+  | { ok: true; text: string }
+  | { ok: false; error: string; kind: 'no_key' | 'upstream' | 'timeout' | 'network' };
+
+export type AiChatParams = {
+  system: string;
+  /** 用户文字，可为空（纯图片时也要有一句引导） */
+  userText: string;
+  /** data:image/jpeg;base64,... 形式，按顺序发给模型 */
+  images?: string[];
+  timeoutMs?: number;
+  model?: string;
+};
+
+/** 单次请求默认超时：视觉模型看 6 张图通常 5–20 秒 */
+export const AI_TIMEOUT_MS = 75_000;
+
+type OpenAiMessage = {
+  role: 'system' | 'user';
+  content: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
+};
+
+export async function aiChat(params: AiChatParams): Promise<AiChatResult> {
+  const cfg = readAiConfig();
+  if (!cfg.apiKey) {
+    return { ok: false, error: '还没有配置 AI key', kind: 'no_key' };
+  }
+
+  const messages: OpenAiMessage[] = [{ role: 'system', content: params.system }];
+  if (params.images && params.images.length > 0) {
+    messages.push({
+      role: 'user',
+      content: [
+        { type: 'text', text: params.userText },
+        ...params.images.map((url) => ({ type: 'image_url' as const, image_url: { url } })),
+      ],
+    });
+  } else {
+    messages.push({ role: 'user', content: params.userText });
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? AI_TIMEOUT_MS);
+  try {
+    const res = await fetch(cfg.chatUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      // stream: false —— 手机上做流式聚合没有收益，反而多一层解析
+      body: JSON.stringify({
+        model: params.model || cfg.model,
+        messages,
+        stream: false,
+      }),
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      return {
+        ok: false,
+        kind: 'upstream',
+        error: `模型返回 ${res.status}${detail ? `：${detail.slice(0, 160)}` : ''}`,
+      };
+    }
+
+    const json = (await res.json()) as {
+      choices?: Array<{ message?: { content?: unknown } }>;
+    };
+    const content = json.choices?.[0]?.message?.content;
+    const text =
+      typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+          ? content
+              .map((p) => (p && typeof (p as { text?: unknown }).text === 'string' ? (p as { text: string }).text : ''))
+              .join('')
+          : '';
+    if (!text) {
+      return { ok: false, kind: 'upstream', error: '模型返回了空内容' };
+    }
+    return { ok: true, text };
+  } catch (e) {
+    const aborted = e instanceof Error && (e.name === 'AbortError' || /abort/i.test(e.message));
+    return {
+      ok: false,
+      kind: aborted ? 'timeout' : 'network',
+      error: aborted ? '模型响应超时' : `请求失败：${e instanceof Error ? e.message : String(e)}`,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}

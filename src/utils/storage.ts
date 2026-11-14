@@ -54,4 +54,8 @@ export const STORAGE_KEYS = {
   pitchShadow: 'bass.pitchShadow',
   recordingJobs: 'bass.recordingJobs',
   recordingMedia: 'bass.recordingMedia',
+  // AI 直连配置：设置里填过就存本地，没填回落到构建期环境变量
+  aiApiKey: 'bass.ai.apiKey',
+  aiChatUrl: 'bass.ai.chatUrl',
+  aiModel: 'bass.ai.model',
 } as const;
