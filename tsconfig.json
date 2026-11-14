@@ -19,6 +19,7 @@
   ],
   "exclude": [
     "functions",
+    "supabase/functions",
     "node_modules",
     ".expo",
     "dist",
