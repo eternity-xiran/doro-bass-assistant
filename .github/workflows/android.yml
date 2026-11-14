@@ -55,6 +55,11 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # 千万不要用默认包列表：它包含 `tools`，而 Android 仓库早已删除该包，
+          # sdkmanager 会报 "Failed to find package 'tools'" 并以 exit 1 让整步失败。
+          # 只装 platform-tools；platform / build-tools 缺哪些由 AGP 在构建时自动补装。
+          packages: 'platform-tools'
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
