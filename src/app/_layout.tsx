@@ -4,6 +4,8 @@ import { StatusBar } from 'expo-status-bar';
 import { AppState, View, Text, StyleSheet, Platform } from 'react-native';
 import { initAccountScope } from '../services/account-scope';
 import { syncPendingQuietly } from '../services/cloud';
+import { probeBackend } from '../services/backend-health';
+import { OfflineBanner } from '../components/OfflineBanner';
 
 type WebRuntimeGlobal = typeof globalThis & {
   __ONEDAY_WEB_NATIVE_ERROR_SUPPRESSOR_INSTALLED__?: boolean;
@@ -79,6 +81,8 @@ export function ErrorBoundary({ error }: { error: Error }) {
 }
 
 const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#0B0A08' },
+  content: { flex: 1 },
   fallback: {
     flex: 1,
     alignItems: 'center',
@@ -117,6 +121,11 @@ export default function RootLayout() {
     void initAccountScope();
   }, []);
 
+  // 探一次后端：探不通就进本地模式，后续所有云端请求立刻失败而不是干等超时
+  useEffect(() => {
+    void probeBackend();
+  }, []);
+
   // 静默补传：启动一次，之后每次回到前台一次。
   // 练完就关 App 的记录、上次网络不好的记录，都会在这里补上去。
   useEffect(() => {
@@ -128,15 +137,18 @@ export default function RootLayout() {
   }, []);
 
   return (
-    <>
+    <View style={styles.root}>
       <StatusBar style="light" />
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: '#0B0A08' },
-          animation: 'slide_from_right',
-        }}
-      />
-    </>
+      <OfflineBanner />
+      <View style={styles.content}>
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: '#0B0A08' },
+            animation: 'slide_from_right',
+          }}
+        />
+      </View>
+    </View>
   );
 }

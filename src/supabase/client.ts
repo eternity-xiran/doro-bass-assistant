@@ -13,6 +13,7 @@
 import { Platform } from 'react-native';
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
+import { OfflineBackendError, isOffline } from '../services/backend-mode';
 
 if (Platform.OS !== 'web') {
   require('react-native-url-polyfill/auto');
@@ -84,10 +85,27 @@ const PlatformStorageAdapter = {
   },
 };
 
+/**
+ * 云端请求的统一闸门。
+ *
+ * 探测判定为「本地模式」后，这里立刻抛错而不是发请求——
+ * 目的不是拦功能（调用方本来就有失败分支），而是**不让用户等几十秒超时**。
+ * 弱网/被墙时一次 fetch 可能挂 20 秒以上，界面会像卡死一样。
+ */
+const guardedFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  if (isOffline()) {
+    return Promise.reject(new OfflineBackendError());
+  }
+  return fetch(input as RequestInfo, init);
+};
+
 export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
     storage: PlatformStorageAdapter,
+  },
+  global: {
+    fetch: guardedFetch,
   },
 });

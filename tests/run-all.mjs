@@ -23,6 +23,7 @@ const suites = [
   ['rhythm', 'rhythm-score.test.js'],
   ['video-source', 'video-source.test.js'],
   ['job-view', 'job-view.test.js'],
+  ['backend-mode', 'backend-mode.test.js'],
 ];
 
 let failed = 0;
