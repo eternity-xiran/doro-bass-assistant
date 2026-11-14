@@ -66,6 +66,38 @@ Invoke-RestMethod -Method Post `
 
 返回模型 JSON 就说明 key 配对了；返回 `503 AI 未配置` 说明环境变量没填。
 
+## 四·五、实测踩到的坑（重要）
+
+阿里云 FC 3.0「HTTP 触发器 + 事件函数」组合下，**函数收到的第一个参数是 Buffer**，
+里面是一段 JSON（API 网关事件），不是普通对象，也不是原始 HTTP 报文：
+
+```json
+{
+  "version": "v1",
+  "rawPath": "/track",
+  "httpMethod": "POST",
+  "headers": { ... },
+  "body": "{\"type\":\"track\",...}",
+  "isBase64Encoded": false
+}
+```
+
+所以正确的解析顺序是：
+
+```
+Buffer → 转字符串 → 试 JSON.parse
+       → 拿到 rawPath 与 body（body 可能还需 base64 解码）
+       → 不是 JSON 才按原始 HTTP 报文切
+```
+
+`index.mjs` 里已经处理了这三种形态。**如果换成自己写的代码，记得先把这个搞对**，
+否则表现是「函数明明被调用了，但永远返回 404」。
+
+另外两条实测结论：
+
+- **URL 路径会被网关改写**：即使拿到 `/track`，也不要只靠路径路由，
+  请求体里带 `type` 字段（`track` / `ai`）更可靠。
+- **必须选「无需认证」**：选了「签名认证」，App 的普通 POST 会被拒。
 ## 五、看数据
 
 埋点是 `console.log` 出来的结构化 JSON，格式：

@@ -25,8 +25,97 @@ const CORS = {
   'Access-Control-Allow-Headers': 'Content-Type, X-Track-Token',
 };
 
-/** 把 FC 的两种调用形态统一成 { method, path, headers, body } */
+/**
+ * 把 FC 的几种调用形态统一成 { method, path, headers, readBody }。
+ *
+ * 实测（阿里云 FC 3.0，HTTP 触发器 + 事件函数）：
+ *   第一个参数是 **Buffer**，里面是完整的原始 HTTP 报文：
+ *     POST /track HTTP/1.1\r\nHost: ...\r\nContent-Type: ...\r\n\r\n{"type":"track",...}
+ *   所以要自己切请求行 / 头 / 体。
+ */
+function parseRawHttp(buf) {
+  const text = buf.toString('utf8');
+  const splitAt = text.indexOf('\r\n\r\n');
+  const head = splitAt >= 0 ? text.slice(0, splitAt) : text;
+  const body = splitAt >= 0 ? text.slice(splitAt + 4) : '';
+  const lines = head.split('\r\n');
+  const requestLine = lines.shift() || '';
+  const m = requestLine.match(/^([A-Z]+)\s+(\S+)/);
+  const headers = {};
+  for (const line of lines) {
+    const idx = line.indexOf(':');
+    if (idx > 0) headers[line.slice(0, idx).trim().toLowerCase()] = line.slice(idx + 1).trim();
+  }
+  // 有 Transfer-Encoding 或 chunked 时不做完整解码，直接取原文（我们的客户端不带这些）
+  return {
+    raw: false,
+    method: (m && m[1]) || 'POST',
+    path: (m && m[2]) || '/',
+    headers,
+    readBody: async () => body,
+  };
+}
+
+/**
+ * 形态零解析：阿里云 FC 3.0 的 HTTP 触发器把请求包成 API 网关事件，
+ * 以 **Buffer** 的形式传进来，Buffer 里是一段 JSON：
+ *
+ *   {"version":"v1","rawPath":"/track","httpMethod":"POST",
+ *    "headers":{...},"body":"...","isBase64Encoded":false}
+ *
+ * 所以要先解码成字符串，再尝试 JSON；不是 JSON 才按原始 HTTP 报文处理。
+ */
+function parseBufferish(buf) {
+  const text = buf.toString('utf8').trimStart();
+  if (text.startsWith('{')) {
+    try {
+      const evt = JSON.parse(text);
+      if (evt && typeof evt === 'object' && (evt.rawPath || evt.httpMethod || evt.path)) {
+        const rawBody = evt.body || '';
+        return {
+          raw: false,
+          method: String(evt.httpMethod || evt.requestContext?.http?.method || 'POST').toUpperCase(),
+          path: evt.rawPath || evt.path || '/',
+          headers: evt.headers || {},
+          readBody: async () =>
+            evt.isBase64Encoded === true && rawBody
+              ? Buffer.from(rawBody, 'base64').toString('utf8')
+              : rawBody,
+        };
+      }
+    } catch {
+      // 不是 JSON，按原始 HTTP 报文继续
+    }
+  }
+  return parseRawHttp(buf);
+}
+
+/** 把 FC 的几种调用形态统一成 { method, path, headers, readBody } */
 function normalize(reqEvent) {
+  // 形态零：Buffer / Uint8Array（阿里云 FC 3.0 实测就是这种）
+  if (Buffer.isBuffer(reqEvent) || reqEvent instanceof Uint8Array) {
+    return parseBufferish(Buffer.isBuffer(reqEvent) ? reqEvent : Buffer.from(reqEvent));
+  }
+
+  // 形态零之二：被序列化成「数字键的普通对象」{0:80,1:79,...}
+  // JSON 传输后 Buffer 会变成这种形状，Object.keys 全是数字。
+  if (
+    reqEvent &&
+    typeof reqEvent === 'object' &&
+    typeof reqEvent.length === 'number' &&
+    reqEvent.length > 0 &&
+    typeof reqEvent.httpMethod === 'undefined'
+  ) {
+    const bytes = [];
+    for (let i = 0; i < reqEvent.length; i += 1) {
+      const v = reqEvent[i];
+      if (typeof v !== 'number') return null;
+      bytes.push(v & 0xff);
+    }
+    return parseRawHttp(Buffer.from(bytes));
+  }
+
+  // 形态一：Node 风格的 req 流
   if (reqEvent && typeof reqEvent.on === 'function') {
     return {
       raw: true,
@@ -46,7 +135,18 @@ function normalize(reqEvent) {
     method: (reqEvent.httpMethod || reqEvent.method || 'POST').toUpperCase(),
     path: reqEvent.path || reqEvent.rawPath || '/',
     headers: reqEvent.headers || {},
-    readBody: async () => reqEvent.body || '',
+    readBody: async () => {
+      const raw = reqEvent.body || '';
+      // 阿里云网关有时会把 body 做 base64 编码并以标志位告知
+      if (reqEvent.isBase64Encoded === true && typeof raw === 'string' && raw) {
+        try {
+          return Buffer.from(raw, 'base64').toString('utf8');
+        } catch {
+          return raw;
+        }
+      }
+      return raw;
+    },
   };
 }
 
@@ -123,7 +223,7 @@ async function handleAi(body) {
 
 /* ES 模块导出：控制台把入口建成 index.mjs 时必须用这种写法 */
 export const handler = async (reqEvent, respOrContext) => {
-  const req = normalize(reqEvent);
+  const req = normalize(reqEvent) || { raw: false, method: 'POST', path: '/', headers: {}, readBody: async () => '' };
 
   if (req.method === 'OPTIONS') {
     if (req.raw && respOrContext && respOrContext.setHeader) {
@@ -153,7 +253,32 @@ export const handler = async (reqEvent, respOrContext) => {
   let result;
   if (route === 'track') result = handleTrack(body, req.headers);
   else if (route === 'ai') result = await handleAi(body);
-  else result = reply(404, { error: '未知路由：请在请求体里加 type:"track" 或 type:"ai"' });
+  else
+    result = reply(404, {
+      error: '未知路由：请在请求体里加 type:"track" 或 type:"ai"',
+      debug: {
+        ctor: reqEvent && reqEvent.constructor ? reqEvent.constructor.name : typeof reqEvent,
+        len: reqEvent && typeof reqEvent === 'object' ? reqEvent.length : undefined,
+        isBuffer: Buffer.isBuffer(reqEvent),
+        isUint8: reqEvent instanceof Uint8Array,
+        firstBytes:
+          reqEvent && typeof reqEvent === 'object'
+            ? String.fromCharCode.apply(
+                null,
+                Object.keys(reqEvent)
+                  .filter((k) => /^\d+$/.test(k))
+                  .slice(0, 60)
+                  .map((k) => reqEvent[k] & 0x7f),
+              )
+            : '',
+        eventKeys: reqEvent && typeof reqEvent === 'object' ? Object.keys(reqEvent).slice(0, 12) : [],
+        method: req.method,
+        path: req.path,
+        isBase64: reqEvent && reqEvent.isBase64Encoded === true,
+        bodyType: typeof reqEvent && typeof reqEvent.body,
+        bodyPreview: String((reqEvent && reqEvent.body) || '').slice(0, 300),
+      },
+    });
 
   if (req.raw && respOrContext && respOrContext.setHeader) {
     respOrContext.statusCode = result.statusCode;
