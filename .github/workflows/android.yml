@@ -4,11 +4,11 @@ name: Build Android APK
 # - 推 main：产物在 Actions 的 Artifacts 里，保留 90 天
 # - 打 tag（v1.0.0）：额外创建 Release 并把 APK 挂在资产里，可长期下载
 #
-# 首次使用需要配两个 Repository Secret（Settings → Secrets and variables → Actions）：
-#   EXPO_PUBLIC_SUPABASE_URL
-#   EXPO_PUBLIC_SUPABASE_ANON_KEY
-# 必须配这两个：源码里不再内置任何后端地址或密钥（见 src/supabase/client.ts）。
-# 不配仍能构建出 APK，但装上去会提示「尚未配置后端」，所有网络请求都会失败。
+# 可配的 Repository Secret（都不配也能出包，只是相应功能关闭）：
+#   EXPO_PUBLIC_AI_PROXY_URL   —— 共享 AI 服务地址（阿里云函数 /ai），配了用户免填 key
+#   EXPO_PUBLIC_TELEMETRY_URL  —— 埋点地址（同一函数的 /track），配了才会上报
+#
+# 改 server/、supabase/functions/、migrations/、tests/、docs/ 都不会触发构建（那些不进 APK）。
 on:
   push:
     branches: [main]
@@ -19,6 +19,11 @@ on:
       - 'docs/**'
       - '**/*.md'
       - '.github/workflows/**'
+      # 下面这些都不会被打进 APK，改了不该触发构建：
+      - 'server/**'
+      - 'supabase/functions/**'
+      - 'migrations/**'
+      - 'tests/**'
   workflow_dispatch:
 
 permissions:
