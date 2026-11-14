@@ -9,6 +9,7 @@ DROP POLICY IF EXISTS authenticated_insert_bass_frames ON storage.objects;
 DROP POLICY IF EXISTS authenticated_select_bass_frames ON storage.objects;
 DROP POLICY IF EXISTS authenticated_delete_bass_frames ON storage.objects;
 
+DROP POLICY IF EXISTS owner_insert_bass_frames ON storage.objects;
 CREATE POLICY owner_insert_bass_frames ON storage.objects
 FOR INSERT TO authenticated
 WITH CHECK (
@@ -16,6 +17,7 @@ WITH CHECK (
   AND (storage.foldername(name))[1] = (SELECT auth.uid())::text
 );
 
+DROP POLICY IF EXISTS owner_select_bass_frames ON storage.objects;
 CREATE POLICY owner_select_bass_frames ON storage.objects
 FOR SELECT TO authenticated
 USING (
@@ -23,6 +25,7 @@ USING (
   AND (storage.foldername(name))[1] = (SELECT auth.uid())::text
 );
 
+DROP POLICY IF EXISTS owner_delete_bass_frames ON storage.objects;
 CREATE POLICY owner_delete_bass_frames ON storage.objects
 FOR DELETE TO authenticated
 USING (

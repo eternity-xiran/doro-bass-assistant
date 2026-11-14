@@ -4,23 +4,28 @@
 -- ============================================
 
 INSERT INTO storage.buckets (id, name, public)
-VALUES (gen_random_uuid(), 'bass-frames', true);
+SELECT gen_random_uuid(), 'bass-frames', true
+WHERE NOT EXISTS (SELECT 1 FROM storage.buckets WHERE name = 'bass-frames');
 
+DROP POLICY IF EXISTS clients_select_bass_frames_bucket ON storage.buckets;
 CREATE POLICY clients_select_bass_frames_bucket ON storage.buckets
 FOR SELECT TO anon, authenticated USING (name = 'bass-frames');
 
+DROP POLICY IF EXISTS authenticated_insert_bass_frames ON storage.objects;
 CREATE POLICY authenticated_insert_bass_frames ON storage.objects
 FOR INSERT TO authenticated
 WITH CHECK (
   bucket_id = (SELECT id FROM storage.buckets WHERE name = 'bass-frames')
 );
 
+DROP POLICY IF EXISTS authenticated_select_bass_frames ON storage.objects;
 CREATE POLICY authenticated_select_bass_frames ON storage.objects
 FOR SELECT TO authenticated
 USING (
   bucket_id = (SELECT id FROM storage.buckets WHERE name = 'bass-frames')
 );
 
+DROP POLICY IF EXISTS authenticated_delete_bass_frames ON storage.objects;
 CREATE POLICY authenticated_delete_bass_frames ON storage.objects
 FOR DELETE TO authenticated
 USING (
