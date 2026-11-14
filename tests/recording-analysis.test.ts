@@ -17,6 +17,7 @@ import {
 } from '../src/services/recording/frame-extract';
 import { buildAudioEvents, describeAudioEvent } from '../src/services/recording/audio-events';
 import type { JudgedNote } from '../src/services/recording/audio-events';
+import { buildLocalAudioReport } from '../src/services/recording/local-report';
 import { buildPostureEvents, isFrameIssue } from '../src/services/recording/posture-labels';
 import { buildEmptyReport } from '../src/services/recording/empty-report';
 import { validateReport } from '../src/types/session';
@@ -267,6 +268,65 @@ check('自检：写了原因的空报告可以通过校验', () => {
     reason: '麦克风被录像占用，这次不判音准。',
   });
   assert.deepEqual(validateReport(report), []);
+});
+
+
+/* ---------- 本地降级报告：无网络时只出音频轨 ---------- */
+
+function localReport(overrides: Partial<Parameters<typeof buildLocalAudioReport>[0]> = {}) {
+  return buildLocalAudioReport({
+    sessionId: 's-local',
+    videoUri: 'file:///cache/clip.mp4',
+    durationMs: 60_000,
+    syncOffsetMs: 0,
+    judgedNotes: [
+      note({ startMs: 1_000, endMs: 1_600, verdict: 'wrong_note' }),
+      note({ startMs: 2_000, endMs: 2_600, verdict: 'hit' }),
+    ],
+    bpm: 80,
+    ...overrides,
+  });
+}
+
+check('本地报告：音频轨照常产出，姿势轨必须为空', () => {
+  const r = localReport();
+  assert.ok(r.audioEvents.length > 0, '音频事件不该为空');
+  assert.deepEqual(r.postureEvents, []);
+  assert.deepEqual(r.frames, []);
+});
+
+check('本地报告：能通过 validateReport（报告页才敢画）', () => {
+  assert.deepEqual(validateReport(localReport()), []);
+});
+
+check('本地报告：视频地址用本机文件，不走签名 URL', () => {
+  const r = localReport();
+  assert.equal(r.videoUrl, 'file:///cache/clip.mp4');
+  assert.equal(r.videoPath, undefined);
+});
+
+check('本地报告：每个音频事件都有对应的练习卡', () => {
+  const r = localReport();
+  assert.equal(r.drills.length, r.audioEvents.length);
+  for (const e of r.audioEvents) {
+    assert.ok(r.drills.some((d) => d.eventId === e.id), `${e.id} 没有练习卡`);
+  }
+});
+
+check('本地报告：录制时没判成 → 音频轨标 unavailable 且必须带原因', () => {
+  const r = localReport({
+    judgedNotes: [],
+    audioUnavailableReason: '麦克风被录像占用，这次不判音准。',
+  });
+  assert.equal(r.audioStatus, 'unavailable');
+  assert.equal(r.audioStatusReason, '麦克风被录像占用，这次不判音准。');
+  assert.deepEqual(r.audioEvents, []);
+  assert.deepEqual(validateReport(r), []);
+});
+
+check('本地报告：syncFailed 按真实偏移算，不写死 false', () => {
+  assert.equal(localReport({ syncOffsetMs: 0 }).syncFailed, false);
+  assert.equal(localReport({ syncOffsetMs: 900 }).syncFailed, true);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

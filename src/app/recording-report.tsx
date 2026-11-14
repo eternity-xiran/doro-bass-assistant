@@ -23,6 +23,7 @@ import { VideoStage } from '../components/recording/VideoStage';
 import type { VideoStageHandle } from '../components/recording/VideoStage';
 import { buildMockReport } from '../services/recording/mock-report';
 import { buildEmptyReport } from '../services/recording/empty-report';
+import { getLocalReport } from '../services/recording/local-report-store';
 import { POSTURE_LABEL_TEXT, POSTURE_PART_TEXT, isFrameIssue } from '../services/recording/posture-labels';
 import { advanceDrillLoop, startDrillLoop } from '../services/recording/timeline';
 import type { DrillLoop } from '../services/recording/timeline';
@@ -90,6 +91,8 @@ type Params = {
   jobId?: string;
   jobMessage?: string;
   analysisError?: string;
+  /** '1' = 本地降级报告（无上传、只含音频轨） */
+  local?: string;
 };
 
 export default function RecordingReportScreen() {
@@ -103,6 +106,7 @@ export default function RecordingReportScreen() {
   const jobId = pick(params.jobId);
   const jobMessage = pick(params.jobMessage);
   const analysisError = pick(params.analysisError);
+  const isLocal = pick(params.local) === '1';
   const reportedDuration = Number(pick(params.durationMs)) || 0;
   const reportedSync = Number(pick(params.syncOffsetMs)) || 0;
 
@@ -128,6 +132,17 @@ export default function RecordingReportScreen() {
     setLoadingReport(true);
 
     void (async () => {
+      // 本地降级报告：上传/画面分析没做成，只含音频轨，存在内存暂存区里
+      if (isLocal) {
+        const local = getLocalReport(sessionId);
+        if (!alive) return;
+        if (local) {
+          setReport(local);
+          setReportIssue('');
+          setLoadingReport(false);
+          return;
+        }
+      }
       const remote = jobId ? await loadRecordingReport(jobId) : null;
       if (!alive) return;
       if (remote) {
@@ -155,7 +170,7 @@ export default function RecordingReportScreen() {
     return () => {
       alive = false;
     };
-  }, [demo, jobId, sessionId, signedUrl, localUri, reportedDuration, reportedSync, analysisError, reloadKey]);
+  }, [demo, jobId, sessionId, signedUrl, localUri, reportedDuration, reportedSync, analysisError, isLocal, reloadKey]);
 
   const stageRef = useRef<VideoStageHandle | null>(null);
   const drillRef = useRef<{ drill: Drill; loop: DrillLoop } | null>(null);
@@ -410,9 +425,12 @@ export default function RecordingReportScreen() {
   const badge =
     report.source === 'mock'
       ? { label: '示例数据', tone: 'amber' as const }
-      : analysisDone
-        ? { label: '真实分析', tone: 'lime' as const }
-        : { label: '分析未完成', tone: 'neutral' as const };
+      : !analysisDone
+        ? { label: '分析未完成', tone: 'neutral' as const }
+        : // 没有帧 = 画面根本没看（本地降级报告就是这样），不能标成「真实分析」
+          frames.length === 0
+          ? { label: '仅音频分析', tone: 'amber' as const }
+          : { label: '真实分析', tone: 'lime' as const };
 
   return (
     <SafeView edges={['top']}>

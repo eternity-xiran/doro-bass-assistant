@@ -31,6 +31,8 @@ import {
 } from '../services/recording/job';
 import { removeRecordingObjects, uploadRecordingFiles } from '../services/recording/upload';
 import type { UploadStage } from '../services/recording/upload';
+import { buildLocalAudioReport } from '../services/recording/local-report';
+import { putLocalReport } from '../services/recording/local-report-store';
 import { trackRecordingMedia } from '../services/account-files';
 import { ALL_LESSONS } from '../constants/course-data';
 import { MAX_RECORDING_MS } from '../types/session';
@@ -157,6 +159,43 @@ export default function RecordingScreen() {
         ? undefined
         : judged?.unavailableReason ?? '这次没有采到可用于判定的音频。';
 
+    /**
+     * 降级路径：上传或画面分析走不通时，只出「音频轨」报告。
+     *
+     * 音频事件本来就在手机上算（逐音判定 + 同步偏移），不需要任何网络；
+     * 之前只是因为「先上传」这个顺序，把本来能用的东西一起卡死了。
+     * 画面没看就明说没看——报告页靠 frames 为空显示「这次没有做画面分析」。
+     */
+    const openLocalReport = (note: string) => {
+      const report = buildLocalAudioReport({
+        sessionId,
+        videoUri: clip.videoUri,
+        durationMs: clip.durationMs,
+        syncOffsetMs: clip.syncOffsetMs,
+        judgedNotes: audioUnavailableReason ? [] : judged?.notes ?? [],
+        audioUnavailableReason,
+        bpm,
+      });
+      putLocalReport(sessionId, report);
+      setFlow({ phase: 'done' });
+      setHint(note);
+      router.push({
+        pathname: '/recording-report',
+        params: {
+          sessionId,
+          local: '1',
+          localUri: clip.videoUri,
+          durationMs: String(Math.round(clip.durationMs)),
+          syncOffsetMs: String(Math.round(clip.syncOffsetMs)),
+          jobId: '',
+          jobMessage: '',
+          analysisError: note,
+          labeledFrames: '0',
+          totalFrames: '0',
+        },
+      });
+    };
+
     try {
       // 1. 上传（重试时复用已传的对象，不重复占用流量）
       let uploaded = uploadedRef.current;
@@ -174,7 +213,8 @@ export default function RecordingScreen() {
             setHint('已取消，这次录像没有分析。');
             return;
           }
-          setFlow({ phase: 'failed', stage: 'files', message: up.message });
+          // 没登录 / 断网都会走到这里：不再整条放弃，退到纯本地音频报告
+          openLocalReport('这次没能上传，报告只包含音频轨；画面没有分析。');
           return;
         }
         uploaded = { videoPath: up.videoPath, audioPath: up.audioPath, videoUrl: up.videoUrl ?? undefined };
@@ -232,7 +272,8 @@ export default function RecordingScreen() {
 
       if (!result.ok) {
         if (jobId) void markJobFailed(jobId, result.stage, result.message);
-        setFlow({ phase: 'failed', stage: result.stage, message: result.message });
+        // 抽帧/看画面失败，但音频轨仍然算得出来 —— 同样退到本地报告
+        openLocalReport(`画面分析没做成（${result.message}），这份报告只包含音频轨。`);
         return;
       }
 
