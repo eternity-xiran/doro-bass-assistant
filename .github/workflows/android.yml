@@ -107,18 +107,31 @@ jobs:
 
       # 原生编译失败最常见的原因就三个：NDK 没装 / 内存不够 / 磁盘满。
       # 把这三样先打出来，下次失败不用再猜。
+      #
+      # 注意：GitHub Actions 跑的是 `bash -e -o pipefail`，
+      # 任何一条查询命令返回非零（比如某挂载点不存在）都会让整步失败。
+      # 诊断步骤绝不能因为它自己失败而中断构建，所以 set +e + continue-on-error。
       - name: Check native toolchain
+        continue-on-error: true
         run: |
+          set +e
           echo "--- 磁盘 ---"
-          df -h / /home/runner 2>/dev/null | sed 's/^/  /'
+          df -h / 2>/dev/null | sed 's/^/  /'
+          df -h /home/runner 2>/dev/null | sed 's/^/  /'
           echo "--- 内存 ---"
-          free -h | sed 's/^/  /'
+          free -h 2>/dev/null | sed 's/^/  /'
           echo "--- NDK ---"
-          ls "$ANDROID_HOME/ndk" 2>/dev/null | sed 's/^/  /' || echo "  (没有 NDK 目录)"
+          ls "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk" 2>/dev/null | sed 's/^/  /'
           echo "--- CMake ---"
-          ls "$ANDROID_HOME/cmake" 2>/dev/null | sed 's/^/  /' || echo "  (没有 CMake 目录)"
+          ls "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmake" 2>/dev/null | sed 's/^/  /'
           echo "--- gradle.properties 关键项 ---"
-          grep -E "reactNativeArchitectures|org.gradle.jvmargs|newArchEnabled" android/gradle.properties | sed 's/^/  /'
+          grep -E "reactNativeArchitectures|org.gradle.jvmargs|newArchEnabled" android/gradle.properties 2>/dev/null | sed 's/^/  /'
+          echo "--- 环境变量是否传进来 ---"
+          for v in EXPO_PUBLIC_SUPABASE_URL EXPO_PUBLIC_AI_PROXY_URL EXPO_PUBLIC_TELEMETRY_URL; do
+            val="$(printenv "$v")"
+            if [ -n "$val" ]; then echo "  $v = ${val:0:45}..."; else echo "  $v = (空)"; fi
+          done
+          exit 0
 
       - name: Build release APK
         working-directory: android
