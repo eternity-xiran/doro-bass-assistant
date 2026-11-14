@@ -34,6 +34,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
+    # 这一层 env 会被下面所有 step（prebuild、gradle bundling）继承。
+    # 关键：EXPO_PUBLIC_* 是在**打包时**被内联进 JS bundle 的，
+    # 只配 Secret 而不在这里传下去，App 里读到的永远是空字符串。
+    env:
+      EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+      EXPO_PUBLIC_AI_PROXY_URL: ${{ secrets.EXPO_PUBLIC_AI_PROXY_URL }}
+      EXPO_PUBLIC_TELEMETRY_URL: ${{ secrets.EXPO_PUBLIC_TELEMETRY_URL }}
+      # RN 0.85 的 Gradle 构建在免费 runner 上容易默认堆内存不够，
+      # 表现为编译到一半 "Java heap space" 或直接被杀掉。给足 4G 更稳。
+      GRADLE_OPTS: -Xmx4g -XX:MaxMetaspaceSize=1g -Dorg.gradle.daemon=false
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -83,16 +95,10 @@ jobs:
 
       - name: Prebuild Android project
         run: pnpm run prebuild:android
-        env:
-          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
-          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
 
       - name: Build release APK
         working-directory: android
         run: ./gradlew assembleRelease --no-daemon
-        env:
-          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
-          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
 
       - name: Collect APK
         run: |
