@@ -42,9 +42,6 @@ jobs:
       EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
       EXPO_PUBLIC_AI_PROXY_URL: ${{ secrets.EXPO_PUBLIC_AI_PROXY_URL }}
       EXPO_PUBLIC_TELEMETRY_URL: ${{ secrets.EXPO_PUBLIC_TELEMETRY_URL }}
-      # RN 0.85 的 Gradle 构建在免费 runner 上容易默认堆内存不够，
-      # 表现为编译到一半 "Java heap space" 或直接被杀掉。给足 4G 更稳。
-      GRADLE_OPTS: -Xmx4g -XX:MaxMetaspaceSize=1g -Dorg.gradle.daemon=false
 
     steps:
       - name: Checkout
@@ -100,10 +97,22 @@ jobs:
       # 免费 runner 只有 2 核 7G，编 4 份既慢又容易 OOM —— 实测在
       # `buildCMakeRelWithDebInfo[arm64-v8a]` 这一步失败过。
       # 现在所有在用安卓手机都是 64 位，只留 arm64-v8a：原生编译量降到 1/4，APK 也小一半。
-      - name: Restrict ABI to arm64-v8a
+      - name: Tune Android gradle for CI
         run: |
-          echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
-          grep -n "reactNativeArchitectures" android/gradle.properties
+          set +e
+          {
+            echo ""
+            echo "# ---- CI 注入（prebuild --clean 会重建 android/，所以只能在这里追加）----"
+            echo "# 只编 64 位：免费 runner 2 核 7G，编 4 个架构既慢又容易 OOM"
+            echo "reactNativeArchitectures=arm64-v8a"
+            echo "# 堆内存写在这里，不写 GRADLE_OPTS："
+            echo "#   GRADLE_OPTS 只影响 launcher JVM，真正的编译进程读 org.gradle.jvmargs"
+            echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
+            echo "org.gradle.parallel=false"
+            echo "org.gradle.workers.max=2"
+          } >> android/gradle.properties
+          echo "--- 注入后的关键项 ---"
+          grep -E "reactNativeArchitectures|org.gradle.jvmargs|org.gradle.workers" android/gradle.properties
 
       # 原生编译失败最常见的原因就三个：NDK 没装 / 内存不够 / 磁盘满。
       # 把这三样先打出来，下次失败不用再猜。
@@ -135,7 +144,25 @@ jobs:
 
       - name: Build release APK
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+        shell: bash
+        run: |
+          set +e
+          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            echo "==============================================="
+            echo " 构建失败，下面是关键错误（自动摘取）"
+            echo "==============================================="
+            echo "--- What went wrong（前 40 行）---"
+            sed -n '/What went wrong/,/^\* Try/p' build.log | head -40
+            echo ""
+            echo "--- 第一条真正的错误 ---"
+            grep -n -m3 -E "error:|FAILED:|No space left|Killed|heaps? space|Could not (resolve|find)|not found" build.log || echo "  (没匹配到常见关键字)"
+            echo ""
+            echo "--- 日志尾部 30 行 ---"
+            tail -30 build.log
+            exit "$code"
+          fi
 
       - name: Collect APK
         run: |
