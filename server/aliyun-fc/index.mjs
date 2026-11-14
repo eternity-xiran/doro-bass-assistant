@@ -71,7 +71,22 @@ function parseBufferish(buf) {
     try {
       const evt = JSON.parse(text);
       if (evt && typeof evt === 'object' && (evt.rawPath || evt.httpMethod || evt.path)) {
-        const rawBody = evt.body || '';
+        // body 可能在几个不同的字段里（不同网关版本 / 不同内容类型）
+        let rawBody = '';
+        if (typeof evt.body === 'string' && evt.body) rawBody = evt.body;
+        else if (evt.body && typeof evt.body === 'object') rawBody = JSON.stringify(evt.body);
+        else if (typeof evt.payload === 'string' && evt.payload) rawBody = evt.payload;
+        else if (typeof evt.requestBody === 'string' && evt.requestBody) rawBody = evt.requestBody;
+        else if (typeof evt.data === 'string' && evt.data) rawBody = evt.data;
+        // 有些网关即使 flag=false 也给了 base64，先试解一次看是不是合法 JSON
+        if (rawBody && !rawBody.trimStart().startsWith('{')) {
+          try {
+            const decoded = Buffer.from(rawBody, 'base64').toString('utf8');
+            if (decoded.trimStart().startsWith('{')) rawBody = decoded;
+          } catch {
+            // 保持原样
+          }
+        }
         return {
           raw: false,
           method: String(evt.httpMethod || evt.requestContext?.http?.method || 'POST').toUpperCase(),
@@ -236,7 +251,8 @@ export const handler = async (reqEvent, respOrContext) => {
   }
 
   const path = (req.path || '').split('?')[0];
-  const body = parseJson(await req.readBody());
+  const rawBody = await req.readBody();
+  const body = parseJson(rawBody);
 
   // 阿里云 FC 的网关可能把路径吃掉（实测收到的是 "/"），所以不能只靠 path 路由。
   // 优先用请求体里的 type 字段，path 只作为直连时的兜底。
@@ -248,10 +264,24 @@ export const handler = async (reqEvent, respOrContext) => {
         : path.includes('ai')
           ? 'ai'
           : '';
-  console.log(JSON.stringify({ __topic__: 'route', path, route, method: req.method }));
+  console.log(
+    JSON.stringify({
+      __topic__: 'route',
+      path,
+      route,
+      method: req.method,
+      bodyKeys: Object.keys(body).slice(0, 8),
+      rawLen: typeof rawBody === 'string' ? rawBody.length : -1,
+      rawPreview: typeof rawBody === 'string' ? rawBody.slice(0, 120) : String(rawBody).slice(0, 120),
+    }),
+  );
 
   let result;
-  if (route === 'track') result = handleTrack(body, req.headers);
+  // 埋点缺 event 说明 body 没解析出来：当场 400，别静默写成空数据
+  if (route === 'track' && !body.event) {
+    console.log(JSON.stringify({ __topic__: 'bad-body', rawLen: String(rawBody || '').length }));
+    result = reply(400, { error: '请求体解析失败或缺少 event 字段' });
+  } else if (route === 'track') result = handleTrack(body, req.headers);
   else if (route === 'ai') result = await handleAi(body);
   else
     result = reply(404, {

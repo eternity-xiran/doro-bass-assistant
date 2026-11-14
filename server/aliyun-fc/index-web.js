@@ -125,6 +125,11 @@ const server = http.createServer(async (req, res) => {
             ? 'ai'
             : '';
     if (route === 'track') {
+      // 埋点缺 event 说明 body 没解析出来：当场 400，别静默写成空数据
+      if (!body.event) {
+        send(res, 400, { error: '请求体解析失败或缺少 event 字段' });
+        return;
+      }
       const out = handleTrack(body, req.headers);
       send(res, out.status, out.payload);
       return;
