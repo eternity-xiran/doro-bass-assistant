@@ -13,6 +13,7 @@
  * 业务代码一行不用改（代理只转发，不碰提示词）。
  */
 import { storage, STORAGE_KEYS } from '../../utils/storage';
+import { resolveAiRoute } from './route';
 
 /** 阿里云百炼（DashScope）的 OpenAI 兼容端点，模型与请求体格式都是通用的 */
 export const DEFAULT_AI_CHAT_URL =
@@ -24,6 +25,8 @@ export type AiConfig = {
   chatUrl: string;
   apiKey: string;
   model: string;
+  /** 构建时配的转发地址（形如 https://xxx.fcapp.run）；没配就是空 */
+  proxyUrl: string;
 };
 
 export function readAiConfig(): AiConfig {
@@ -43,12 +46,22 @@ export function readAiConfig(): AiConfig {
       storedModel ||
       process.env.EXPO_PUBLIC_AI_MODEL ||
       DEFAULT_AI_MODEL,
+    proxyUrl: process.env.EXPO_PUBLIC_AI_PROXY_URL || '',
   };
 }
 
-/** 有没有可用 key —— 决定「看画面」这条链路能不能跑 */
+/** 用户自己填了 key（= 直连模式） */
 export function hasAiKey(): boolean {
   return readAiConfig().apiKey.length > 0;
+}
+
+/**
+ * 「看画面」这条链路能不能跑：自己填了 key，或者构建时配了共享代理地址。
+ * analyze.ts 用它决定是继续分析还是退到纯本地音频报告。
+ */
+export function hasAi(): boolean {
+  const cfg = readAiConfig();
+  return resolveAiRoute({ apiKey: cfg.apiKey, proxyUrl: cfg.proxyUrl }) !== 'none';
 }
 
 /** 设置里填过之后就存本地；传空字符串等于清除 */

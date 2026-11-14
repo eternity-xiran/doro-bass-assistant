@@ -28,6 +28,7 @@ import {
   setStoredAiKey,
 } from '../services/ai/config';
 import { aiChat } from '../services/ai/client';
+import { resolveAiRoute } from '../services/ai/route';
 
 type TestState = { kind: 'idle' } | { kind: 'running' } | { kind: 'ok'; ms: number } | { kind: 'fail'; message: string };
 
@@ -75,6 +76,18 @@ export default function AiSettingsPanel({ visible, onClose }: { visible: boolean
           </View>
 
           <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+            {(() => {
+              const route = resolveAiRoute({ apiKey, proxyUrl: initial.proxyUrl });
+              const text =
+                route === 'direct'
+                  ? '当前：使用你自己填的 key，直连模型（不经过任何服务器）'
+                  : route === 'proxy'
+                    ? '当前：使用共享服务（key 在服务器上，手机不保存）。想用自己的 key 就在下面填，填了就直连。'
+                    : '当前：未配置。填 key 后「看画面」可用；不填则只能出音频轨报告。';
+              const color = route === 'none' ? palette.amber : palette.textDim;
+              return <Text style={[styles.hint, { color, marginTop: 0 }]}>{text}</Text>;
+            })()}
+
             <Text style={styles.label}>API Key</Text>
             <TextInput
               value={apiKey}

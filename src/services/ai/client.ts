@@ -5,6 +5,7 @@
  * 以后要挡 key，把 config.chatUrl 换成自己的转发代理即可，这里不用改。
  */
 import { readAiConfig } from './config';
+import { proxyEndpoint, resolveAiRoute } from './route';
 import { extractJsonObject } from './json';
 
 export { extractJsonObject };
@@ -33,8 +34,13 @@ type OpenAiMessage = {
 
 export async function aiChat(params: AiChatParams): Promise<AiChatResult> {
   const cfg = readAiConfig();
-  if (!cfg.apiKey) {
-    return { ok: false, error: '还没有配置 AI key', kind: 'no_key' };
+  const route = resolveAiRoute({ apiKey: cfg.apiKey, proxyUrl: cfg.proxyUrl });
+  if (route === 'none') {
+    return {
+      ok: false,
+      error: '还没有配置 AI：在「AI 设置」里填 key，或让构建时带上共享服务地址',
+      kind: 'no_key',
+    };
   }
 
   const messages: OpenAiMessage[] = [{ role: 'system', content: params.system }];
@@ -50,15 +56,17 @@ export async function aiChat(params: AiChatParams): Promise<AiChatResult> {
     messages.push({ role: 'user', content: params.userText });
   }
 
+  // 两条路：自己填了 key 就直连；否则发到共享代理（key 在服务器上）
+  const url = route === 'proxy' ? proxyEndpoint(cfg.proxyUrl) : cfg.chatUrl;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (route === 'direct') headers.Authorization = `Bearer ${cfg.apiKey}`;
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? AI_TIMEOUT_MS);
   try {
-    const res = await fetch(cfg.chatUrl, {
+    const res = await fetch(url, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${cfg.apiKey}`,
-        'Content-Type': 'application/json',
-      },
+      headers,
       // stream: false —— 手机上做流式聚合没有收益，反而多一层解析
       body: JSON.stringify({
         model: params.model || cfg.model,

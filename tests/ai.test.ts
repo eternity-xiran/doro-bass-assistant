@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { extractJsonObject } from '../src/services/ai/json';
 import { buildFrameUserText, FRAME_PROMPT_VERSION, FRAME_SYSTEM_PROMPT } from '../src/services/ai/prompts';
+import { proxyEndpoint, resolveAiRoute } from '../src/services/ai/route';
 
 let pass = 0;
 let fail = 0;
@@ -78,6 +79,32 @@ check('提示词要求纯 JSON、不要 Markdown', () => {
 
 check('提示词带版本号（便于排查线上跑的是哪一版）', () => {
   assert.ok(/^\d{4}-\d{2}-\d{2}/.test(FRAME_PROMPT_VERSION), FRAME_PROMPT_VERSION);
+});
+
+
+/* ---------- AI 走哪条路 ---------- */
+
+check('填了 key → 直连（用户自己的额度）', () => {
+  assert.equal(resolveAiRoute({ apiKey: 'sk-1', proxyUrl: '' }), 'direct');
+});
+
+check('填了 key 同时也配了代理 → 仍然直连（用户的选择优先）', () => {
+  assert.equal(resolveAiRoute({ apiKey: 'sk-1', proxyUrl: 'https://x.fcapp.run' }), 'direct');
+});
+
+check('没 key 但配了代理 → 走共享服务', () => {
+  assert.equal(resolveAiRoute({ apiKey: '', proxyUrl: 'https://x.fcapp.run' }), 'proxy');
+});
+
+check('两者都没有 → 未配置（界面要提示去填）', () => {
+  assert.equal(resolveAiRoute({}), 'none');
+  assert.equal(resolveAiRoute({ apiKey: '   ', proxyUrl: '  ' }), 'none');
+});
+
+check('代理地址末尾的斜杠被吃掉，不产生 //ai', () => {
+  assert.equal(proxyEndpoint('https://x.fcapp.run/'), 'https://x.fcapp.run/ai');
+  assert.equal(proxyEndpoint('https://x.fcapp.run///'), 'https://x.fcapp.run/ai');
+  assert.equal(proxyEndpoint('  https://x.fcapp.run  '), 'https://x.fcapp.run/ai');
 });
 
 console.log('');

@@ -27,7 +27,7 @@ import { buildAudioEvents, describeAudioEvent, type JudgedNote } from './audio-e
 import { drillForEvent, isSyncFailed } from './timeline';
 import { aiChat, extractJsonObject } from '../ai/client';
 import { buildFrameUserText, FRAME_SYSTEM_PROMPT } from '../ai/prompts';
-import { hasAiKey } from '../ai/config';
+import { hasAi } from '../ai/config';
 
 const SIGNED_URL_TTL_SEC = 3600;
 // 画面分析已改为直连模型（见 services/ai），不再经过 Edge Function
@@ -251,11 +251,11 @@ export async function analyzeRecording(input: AnalyzeInput): Promise<AnalyzeResu
 
   const userId = await getCurrentUserId();
   // 画面分析直连模型，不再依赖登录；只有缩略图上传需要账号（未登录就跳过，报告里那块显示占位）
-  if (!hasAiKey()) {
+  if (!hasAi()) {
     return {
       ok: false,
       stage: 'upload',
-      message: '还没有配置 AI key：先填一次，或这次只用纯本地音频报告。',
+      message: '还没有配置 AI：先填一次 key，或这次只用纯本地音频报告。',
     };
   }
 
