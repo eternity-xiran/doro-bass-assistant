@@ -46,3 +46,6 @@
 - 阿里云 FC 3.0「HTTP 触发器 + 事件函数」传给函数的是 **Buffer**，里面是 API 网关事件 JSON（`rawPath`/`httpMethod`/`body`/`isBase64Encoded`），既不是普通对象也不是原始 HTTP 报文。按对象写会拿到 `undefined`，按原始报文切会切出空 body。排查办法：把收到的参数的 `constructor.name`、`isBuffer`、前 60 字节打出来，别猜。
 - 用 PowerShell 把 JSON 传给 `curl.exe` 会**吃掉双引号**，服务器收到 `{props:{v:1}}` 这种非法 JSON。调试服务端时先用 Node 的 `fetch` 发请求，排除"测试工具本身有问题"这一层，否则会一直怀疑服务端。
 - 平台后端只有 Deno Edge Functions，没有 FFmpeg/OpenCV/MediaPipe/Python 运行时，所以服务端抽帧+关键点管线在平台内不可能跑；报告里的 mock 数据必须打 `source: 'mock'` 并在页面顶栏明示，不能混进 job 的分析结果。
+- **改「坐标系」必须连所有使用方一起改**：修调弦表那次只改了定义（`services/fretboard.ts` 的 28/33/38/43），漏了 25 处课程数据里的裸数字（`[[40,4],[45,4],...]` 本意是空弦）。这类数字**类型完全相同**，`tsc` 一声不响，后果是从「永远判错」恶化成「要求用户弹 12 品」。做法：改了音高/单位/阈值这类常量后，**grep 那个数字本身**（不只 grep 变量名），并给关键数据补「语义断言」——例如「空弦长音这一课的音高集合必须等于 [28,33,38,43]」，而不是只断言"能弹"。
+- 同理，`patternOf` 这类"数据转换"函数如果少产出字段（`{midi,name}` 缺 `string/fret`），下游不会报错，只是**静默不显示**：练习页的「N 弦 M 品」和 TAB 谱都空白。凡是「可选字段驱动 UI」的地方，要么在转换处补齐，要么在断言里强制要求字段存在（本项目现在遍历所有课程强制要求 `string/fret` 非空）。
+- 用 PowerShell 的 here-string 给 `git commit -m` 传含引号/中文的多行消息会被拆成多个 pathspec，报 `pathspec ... did not match any file(s)` 而提交根本没发生（`git log` 还停在上一条）。可靠做法：把消息写进临时文件，用 `git commit -F <文件>`，写完删掉。
