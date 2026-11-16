@@ -60,4 +60,6 @@ export const STORAGE_KEYS = {
   aiModel: 'bass.ai.model',
   // 匿名设备 id（埋点用，随机生成，不含任何硬件信息）
   deviceId: 'bass.telemetry.deviceId',
+  // 激活记录（16 位身份码兑换成功后写入，之后启动不再联网）
+  activation: 'bass.activation',
 } as const;

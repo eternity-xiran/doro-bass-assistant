@@ -1,6 +1,39 @@
-/** 业务类型契约 */
+/**
+ * ============================================================
+ * 业务数据契约（这个 App 里所有"数据长什么样"都在这里定义）
+ * ============================================================
+ *
+ * 【为什么要单独一个文件】
+ *   页面、服务、数据库三层都要用同一套结构。如果每个页面自己定义一遍，
+ *   改一个字段就要改十几处，而且容易出现"页面以为是 number、库里存的是 string"这种 bug。
+ *   集中定义 = 只有一个真相来源（single source of truth）。
+ *
+ * 【读这个文件的顺序建议】
+ *   1. 先看 NoteResult —— 一个音符的判定结果，是整条链路的原子单位
+ *   2. 再看 PracticeMetrics —— 一次练习汇总了哪些指标
+ *   3. 再看 Lesson / PatternNote —— 用户练的"内容"是什么
+ *
+ * 【贯穿全文件的一条设计原则：宁可 null，不要假数】
+ *   rhythmScore、avgOffsetMs、avgCentsError 这些字段都是 `number | null`。
+ *   null 的含义是"这次没测量到"，而不是 0。
+ *   为什么？因为 0 分和"没测"在界面上长得完全不一样 —— 前者是"你很差"，
+ *   后者是"我不知道"。把没测到的显示成 0，就是在骗用户。
+ */
 import type { PostureCheckRecord } from './posture';
 
+/**
+ * 问题的类型。
+ *
+ * 【为什么用这种"字符串联合类型"而不是 enum】
+ *   1. 序列化友好：存 JSON、存数据库、传 URL 参数时，它就是普通字符串，
+ *      不用像 enum 那样额外做 数字↔字符串 的映射。
+ *   2. 运行时零成本：enum 会编译出一个真实存在的对象，联合类型编译后什么都不剩。
+ *   3. 类型检查一样严格：写成 'left_hnd'（拼错）编译期就报错。
+ *
+ * 【每一类的语义边界】
+ *   前三类是"动作/姿势"层面的，后几类是"声音"层面的，还有两类是"不是用户的错"。
+ *   这个区分很重要：报告里不能把"镜头没拍到"算成用户姿势错。
+ */
 export type IssueType =
   | 'left_hand'
   | 'right_hand'
@@ -8,6 +41,7 @@ export type IssueType =
   | 'both_hands'
   | 'body'
   | 'wrong_note'
+  /** rush = 抢拍（比节拍早），drag = 拖拍（比节拍晚）。分开记是因为纠正方法相反 */
   | 'rush'
   | 'drag'
   | 'silence'
@@ -16,21 +50,48 @@ export type IssueType =
   /** 环境噪音导致「没听清」：归因到环境，不算用户弹错 */
   | 'environment';
 
+/**
+ * 提醒的积极程度。
+ *   severe —— 只在严重问题时出声（新手容易被打断，保守）
+ *   key    —— 关键问题才提醒（默认）
+ *   eager  —— 稍有偏差就提醒（适合想快速纠正的人）
+ */
 export type AlertLevel = 'severe' | 'key' | 'eager';
 
 /**
- * 音准判定模式：
- *   continuous —— 持续监听，当前音名与目标一致即命中（默认）
- *   window     —— 按拍窗口，只在每拍的取样窗内判定（旧口径，保留用于对比回退）
+ * 音准判定模式 —— 两种完全不同的"什么时候算弹对"。
+ *
+ *   continuous（持续监听，默认）
+ *       麦克风一直在听，只要当前听到的音名等于目标音，就算命中。
+ *       优点：跟着用户走，用户可以慢一点。
+ *       代价：**不产出 offsetMs**（因为不知道"该在第几毫秒弹"）。
+ *
+ *   window（按拍窗口，旧口径）
+ *       节拍器每拍打一下，只在那一拍附近的窗口里判定。
+ *       优点：能算出"早了多少毫秒/晚了多少毫秒"。
+ *       代价：用户不能自由节奏。
+ *
+ * 【为什么两种都留着】
+ *   换判定口径等于换了一整套判定标准，历史分数不能直接比。
+ *   保留 window 模式是为了能对照回退，也是为了那些需要测节奏的场景。
  */
 export type JudgmentMode = 'continuous' | 'window';
 
+/**
+ * 一条问题记录（一次练习里可能有很多条）。
+ *
+ * t 用"距练习开始的秒数"而不是绝对时间戳：
+ *   - 转成 `02:13` 这种界面显示很直接
+ *   - 不受设备时区影响
+ *   - 录像报告里可以直接对应到视频的第几秒
+ */
 export interface PracticeIssue {
   /** 距练习开始的秒数 */
   t: number;
   type: IssueType;
   /** 严重度，用于决定是否打断 */
   severity: 'minor' | 'major';
+  /** 给用户看的一句话（不要写"检测失败"这种工程术语） */
   label: string;
   /** 抓拍图本地 uri（上传成功后替换为 CDN url） */
   frameUri?: string;
@@ -57,8 +118,12 @@ export interface PostureLogEntry {
 }
 
 /**
- * 实时手型推断命中的规则。
- * 这些判断全部来自端侧音频（音分偏移 / 漏音 / 起拍偏移），不经过网络与视觉模型。
+ * 实时手型推断命中的规则名。
+ *
+ * 【重要：这些判断全部来自音频，不来自摄像头】
+ *   比如 press_edge（按弦按在边缘）是从"音分偏低且抖动"推出来的；
+ *   attack_late（起音晚）是从"命中时刻比节拍晚"推出来的。
+ *   视觉只用于事后复核，不能用于实时 —— 拍照+上传+模型往返要几秒钟。
  */
 export type InferredRule =
   | 'press_edge'
@@ -79,7 +144,7 @@ export interface LivePostureHint {
   severity: 'minor' | 'major';
   /** 一句能照着做的话 */
   action: string;
-  /** 触发这条判断的音频证据 */
+  /** 触发这条判断的音频证据（给用户看"我为什么这么说"） */
   evidence: string;
   rule: InferredRule;
   /**
@@ -92,17 +157,30 @@ export interface LivePostureHint {
   unit?: InferUnit;
 }
 
+/**
+ * 一次练习的全部量化指标。
+ *
+ * 【结构上的一个关键设计：它只管"有多少"，不管"是哪一次"】
+ *   PracticeMetrics 描述"这一次练习的表现"，
+ *   PracticeSessionRecord（下面）在它基础上加上 id / 时间 / 用户。
+ *   这样拆分的好处：统计逻辑只依赖 Metrics，跟存储细节解耦。
+ */
 export interface PracticeMetrics {
   durationSec: number;
   targetBpm: number;
   noteHits: number;
   noteTotal: number;
-  /** 平均节拍偏差（毫秒）。只有真实测到 `offsetMs` 才有值；无样本为 null */
+  /**
+   * 平均节拍偏差（毫秒）。
+   * `| null` 的意思是：这次没有真实测到 offsetMs。
+   * 只有 continuous 模式才会产出 offsetMs，所以 window 模式下这里必然是 null。
+   */
   avgOffsetMs: number | null;
   offsetStdMs: number;
   /**
    * 旧版「扣分制」姿势分（100 起、每次 major 扣 12）。
    * 新版不再产出该字段，仅历史记录仍带值；新记录为 null。
+   * 保留它的唯一原因是：老数据回显时不要报错。
    */
   postureScore?: number | null;
   /** 新版姿势观察时间线（替代 postureScore） */
@@ -124,14 +202,19 @@ export interface PracticeMetrics {
   verifyLatencyP50?: number;
   /** 同上，p95 */
   verifyLatencyP95?: number;
+  /** 弹对了多少比例。这个永远有值（分母是音符总数，不是"测到几个"） */
   accuracyScore: number;
   /** 节奏分。只有真实测到 offsetMs 才有值；无样本为 null（界面显示"未测量"） */
   rhythmScore: number | null;
-  /** 综合分。音准有样本才有值 */
+  /** 综合分。音准有样本才有值（由 computeOverall 计算：节奏缺失时只用音准） */
   overallScore: number | null;
   issues: PracticeIssue[];
   cameraAvailable: boolean;
-  /** 音准数据来源：'acoustic' 为逐音符声学检测，'tap' 为跟拍估算 */
+  /**
+   * 音准数据来源 —— 这句注释是给以后接手的人看的，也是给用户看的免责说明：
+   *   acoustic = 麦克风逐音听出来的（可信）
+   *   tap      = 用户跟着节拍点击估出来的（不可信，别当精确值用）
+   */
   pitchSource: 'acoustic' | 'tap';
   /** 本次使用的判定模式；历史记录缺省视为 'window' */
   judgmentMode?: JudgmentMode;
@@ -145,7 +228,17 @@ export interface PracticeMetrics {
   bestStreak?: number;
 }
 
-/** 单个目标音符的声学检测结果 */
+/**
+ * 单个目标音符的声学检测结果 —— 整个判定链路的"原子"。
+ *
+ * 【MIDI 是什么】
+ *   一个整数代表一个音高：69 = A4 = 440Hz，每 +1 就是高一个半音（乘 2^(1/12)）。
+ *   用整数而不是频率，因为比较和存储都更简单：音高 = midi，音高差 = midi 差。
+ *
+ * 【cents（音分）是什么】
+ *   一个半音 = 100 音分。它是**对数**刻度：+100 cents 永远是"高一个半音"，
+ *   不管在低音区还是高音区。用人耳能感知的精度描述"差多少"。
+ */
 export interface NoteResult {
   /** 第几遍循环（0-based） */
   loop: number;
@@ -157,29 +250,57 @@ export interface NoteResult {
   /** 实际检出 MIDI，null 表示该窗口内没听到有效音 */
   detectedMidi: number | null;
   detectedName: string | null;
-  /** 相对标准音高的偏差（音分），保留符号：正=偏高 */
+  /** 相对标准音高的偏差（音分），保留符号：正=偏高。null 表示没测到 */
   cents: number | null;
-  /** 检测清晰度 0..1，低于阈值视为不可信 */
+  /** 检测清晰度 0..1，低于阈值视为不可信（不是"弹错了"，是"没听清"） */
   clarity: number;
-  /** 判定结果 */
+  /**
+   * 四态判定 —— 这四种的区别决定了界面怎么显示，也决定了报告怎么写：
+   *   hit        —— 音名正确，且音分在容差内            → 绿
+   *   off_pitch  —— 音名正确，但音分偏了（按弦位置问题）→ 不上红，交给报告
+   *   wrong_note —— 弹成了别的音                        → 红（真错）
+   *   missed     —— 该弹没弹                            → 红（真错）
+   *
+   * 【为什么 off_pitch 不算错】
+   *   "音名对、只是偏了几十音分"通常是按弦没按实、力度不够，属于**技巧细节**，
+   *   不是"弹错了"。实时界面标红会让用户以为弹错了音，反而干扰。
+   */
   verdict: 'hit' | 'off_pitch' | 'wrong_note' | 'missed';
   /** 命中质量档位：持续监听模式下区分完美/不错/偏了；按拍窗口模式不产出 */
   grade?: 'perfect' | 'good' | 'loose';
-  /** 命中时刻相对该音符起点的偏移（毫秒），持续监听模式才有 */
+  /**
+   * 命中时刻相对该音符起点的偏移（毫秒），持续监听模式才有。
+   * **只有它有值，节奏分才算得出来** —— 这是节奏分的唯一数据来源。
+   */
   offsetMs?: number;
 }
 
+/**
+ * 落库的一条练习记录 = 指标 + 身份 + 状态。
+ *
+ * 用 `extends` 而不是重新列一遍字段：以后给 Metrics 加字段，
+ * 记录类型自动就有，不会出现"指标加了、表结构没加"的漏改。
+ */
 export interface PracticeSessionRecord extends PracticeMetrics {
   id: string;
+  /** null = 游客（没登录时的数据隔离作用域） */
   userId: string | null;
   lessonId: string | null;
   taskTitle: string;
+  /** Unix 毫秒时间戳 */
   startedAt: number;
   aiAdvice: string | null;
+  /**
+   * AI 点评的三态。
+   * 注意它**不叫 success/fail**：pending 是"还没请求"，
+   * failed 是"请求了但没成"，两者在界面上要给不同的按钮（重试 vs 等待）。
+   */
   adviceStatus: 'pending' | 'done' | 'failed';
+  /** 是否已同步到云端。本机永远先写，云同步是尽力而为 */
   synced: boolean;
 }
 
+/** 练习音型里的一个音（不含弦/品信息，用于生成练习卡） */
 export interface DrillNote {
   /** MIDI 音高 */
   midi: number;
@@ -188,7 +309,14 @@ export interface DrillNote {
   step: number;
 }
 
-/** 音型中的一个音：音高 + 可选的弦号/品位（曲目库用于显示「4 弦 7 品」） */
+/**
+ * 音型中的一个音：音高 + 可选的弦号/品位。
+ *
+ * 为什么要带弦号和品位？
+ *   同一个音高在贝斯上可能有好几个位置（比如 A2 可以在 4 弦 7 品，也可以 3 弦 2 品）。
+ *   教学上必须指定位置，否则用户会按"另一个位置的 A2"，
+ *   虽然音对了但手型完全不同，姿势分析会全部失效。
+ */
 export interface PatternNote {
   midi: number;
   name: string;
@@ -198,6 +326,11 @@ export interface PatternNote {
   fret?: number;
 }
 
+/**
+ * 一节课 = 讲解 + 目标 + 要练的音型。
+ * 注意它是**纯数据**，不含任何逻辑 —— 所以课程内容可以整体搬到云端热更新，
+ * App 只要会"读这个结构"就行。
+ */
 export interface Lesson {
   id: string;
   unitId: string;
@@ -209,7 +342,7 @@ export interface Lesson {
   pitfalls: string[];
   /** 配套练习任务名 */
   taskTitle: string;
-  /** 目标 BPM 区间 */
+  /** 目标 BPM 区间（渲染成 "60–80 BPM"） */
   bpmRange: [number, number];
   /** 建议时长（分钟） */
   minutes: number;
@@ -221,6 +354,7 @@ export interface Lesson {
   isDrill?: boolean;
 }
 
+/** 一个课程单元 = 若干节课（课程列表按单元分组显示） */
 export interface CourseUnit {
   id: string;
   title: string;
@@ -228,6 +362,7 @@ export interface CourseUnit {
   lessons: Lesson[];
 }
 
+/** 一条教练对话消息（本地 SQLite + 云端各存一份） */
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -236,6 +371,7 @@ export interface ChatMessage {
   createdAt: number;
 }
 
+/** 用户设置（存在本机 KV，不落云端） */
 export interface UserSettings {
   alertLevel: AlertLevel;
   voiceOn: boolean;
@@ -249,7 +385,12 @@ export interface UserSettings {
   reminderHour: number;
 }
 
-/** 中断恢复草稿：练到一半退出时保存，下次进来能接着上次的速度练 */
+/**
+ * 中断恢复草稿：练到一半退出时保存，下次进来能接着上次的速度练。
+ *
+ * 只存"上次练到哪、速度多少"，不存判定结果 ——
+ * 因为半截的数据没有统计意义，存了反而会污染进度统计。
+ */
 export interface PracticeDraft {
   lessonId: string;
   taskTitle: string;
@@ -259,6 +400,14 @@ export interface PracticeDraft {
   updatedAt: number;
 }
 
+/**
+ * 单节课的掌握状态。
+ *
+ * status 是被 bestScore 和 practiceCount 推出来的，不是用户手动设的：
+ *   todo → 从没练过
+ *   learning → 练过但没达标
+ *   mastered → 达到 MASTER_THRESHOLD（见 constants/course-data.ts）
+ */
 export interface LessonProgress {
   lessonId: string;
   status: 'todo' | 'learning' | 'mastered';

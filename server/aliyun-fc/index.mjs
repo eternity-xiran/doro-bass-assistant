@@ -14,10 +14,24 @@
  * 环境变量：AI_CHAT_URL / AI_API_KEY / AI_MODEL / TRACK_TOKEN（可选）
  */
 
+import { createHmac } from 'node:crypto';
+
 const AI_CHAT_URL = process.env.AI_CHAT_URL || '';
 const AI_API_KEY = process.env.AI_API_KEY || '';
 const AI_MODEL = process.env.AI_MODEL || 'qwen3-vl-plus';
 const TRACK_TOKEN = process.env.TRACK_TOKEN || '';
+
+/* ---------------- 激活码（一次性） ---------------- */
+
+const OSS_BUCKET = process.env.OSS_BUCKET || '';
+const OSS_REGION = process.env.OSS_REGION || 'oss-cn-hangzhou';
+const OSS_KEY_ID = process.env.OSS_ACCESS_KEY_ID || '';
+const OSS_KEY_SECRET = process.env.OSS_ACCESS_KEY_SECRET || '';
+/** 白名单，逗号分隔。配了就只认这些码；不配则任何 16 位数字只要没被用过都能激活 */
+const ACTIVATION_CODES = (process.env.ACTIVATION_CODES || '')
+  .split(',')
+  .map((s) => s.replace(/\D/g, ''))
+  .filter((s) => s.length === 16);
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -202,6 +216,112 @@ function handleTrack(body, headers) {
   return reply(204, '');
 }
 
+/**
+ * 调 OSS（不装 SDK，手写 V1 签名）。
+ *
+ * 为什么不用 SDK：阿里云函数计算的在线编辑器装不了依赖，
+ * 而 OSS 的 REST 接口只需要一个 HMAC-SHA1 签名，Node 自带 crypto 就够。
+ */
+function ossSign(method, key, { contentType = '', date, ossHeaders = {}, contentMd5 = '', secret = OSS_KEY_SECRET, bucket = OSS_BUCKET } = {}) {
+  // 参与签名的 x-oss-* 头：按名字排序，每个后面必须跟一个换行
+  const canonicalHeaders = Object.keys(ossHeaders)
+    .sort()
+    .map((k) => `${k}:${ossHeaders[k]}\n`)
+    .join('');
+  const stringToSign = [
+    method,
+    contentMd5,
+    contentType,
+    date,
+    `${canonicalHeaders}/${bucket}/${key}`,
+  ].join('\n');
+  return createHmac('sha1', secret).update(stringToSign).digest('base64');
+}
+
+async function ossRequest(method, key, { body = '', contentType = '', ossHeaders = {} } = {}) {
+  const date = new Date().toUTCString();
+  const signature = ossSign(method, key, { contentType, date, ossHeaders });
+  const headers = {
+    Date: date,
+    Authorization: `OSS ${OSS_KEY_ID}:${signature}`,
+    ...ossHeaders,
+  };
+  if (contentType) headers['Content-Type'] = contentType;
+  const url = `https://${OSS_BUCKET}.${OSS_REGION}.aliyuncs.com/${key}`;
+  const res = await fetch(url, {
+    method,
+    headers,
+    body: method === 'GET' || method === 'DELETE' ? undefined : body,
+  });
+  return { status: res.status, body: await res.text() };
+}
+
+/**
+ * 激活码兑换。
+ *
+ * 【怎么做到"一码只能用一次"而不建数据库】
+ *   把每个码写成一个 OSS 对象：codes/<码>.json
+ *   写入时带 `x-oss-forbid-overwrite: true` —— 对象已存在时 OSS 返回 409。
+ *   于是"创建成功"就是"第一次使用"，天然原子，并发也不会撞车。
+ *
+ * 【重装/换手机的例外】
+ *   同一个码 + 同一个设备 id 再来一次，允许通过（否则用户重装就永久锁死）。
+ *   设备变了就拒绝 —— 那才是"别人用过了"。
+ */
+async function handleRedeem(body) {
+  const code = String(body.code || '').replace(/\D/g, '');
+  if (code.length !== 16) return reply(400, { ok: false, reason: 'format' });
+
+  const device = String(body.device || '').replace(/[^\w-]/g, '').slice(0, 40);
+  if (!device) return reply(400, { ok: false, reason: 'device' });
+
+  if (!OSS_BUCKET || !OSS_KEY_ID || !OSS_KEY_SECRET) {
+    return reply(503, { ok: false, reason: 'not_configured' });
+  }
+  if (ACTIVATION_CODES.length > 0 && !ACTIVATION_CODES.includes(code)) {
+    return reply(403, { ok: false, reason: 'invalid' });
+  }
+
+  // 码做哈希再当对象名：即使桶被人看到，也拿不到可用的码
+  const key = `codes/${createHmac('sha256', 'doro-activation').update(code).digest('hex').slice(0, 32)}.json`;
+  const record = JSON.stringify({ device, at: Date.now() });
+
+  try {
+    const put = await ossRequest('PUT', key, {
+      body: record,
+      contentType: 'application/json',
+      ossHeaders: { 'x-oss-forbid-overwrite': 'true' },
+    });
+
+    if (put.status === 200) {
+      console.log(JSON.stringify({ __topic__: 'redeem', result: 'first', device }));
+      return reply(200, { ok: true, first: true });
+    }
+
+    if (put.status === 409) {
+      const got = await ossRequest('GET', key, {});
+      let owner = '';
+      try {
+        owner = JSON.parse(got.body || '{}').device || '';
+      } catch {
+        owner = '';
+      }
+      if (owner && owner === device) {
+        console.log(JSON.stringify({ __topic__: 'redeem', result: 'again', device }));
+        return reply(200, { ok: true, again: true });
+      }
+      console.log(JSON.stringify({ __topic__: 'redeem', result: 'used', device }));
+      return reply(409, { ok: false, reason: 'used' });
+    }
+
+    console.warn('[redeem] oss', put.status, put.body.slice(0, 200));
+    return reply(502, { ok: false, reason: 'upstream' });
+  } catch (e) {
+    console.error('[redeem] failed', e && e.message);
+    return reply(502, { ok: false, reason: 'upstream' });
+  }
+}
+
 async function handleAi(body) {
   if (!AI_CHAT_URL || !AI_API_KEY) {
     return reply(503, { error: 'AI 未配置：请在函数环境变量里设置 AI_CHAT_URL 与 AI_API_KEY' });
@@ -259,11 +379,13 @@ export const handler = async (reqEvent, respOrContext) => {
   const route =
     typeof body.type === 'string'
       ? body.type
-      : path.includes('track')
-        ? 'track'
-        : path.includes('ai')
-          ? 'ai'
-          : '';
+      : path.includes('redeem')
+        ? 'redeem'
+        : path.includes('track')
+          ? 'track'
+          : path.includes('ai')
+            ? 'ai'
+            : '';
   console.log(
     JSON.stringify({
       __topic__: 'route',
@@ -283,6 +405,7 @@ export const handler = async (reqEvent, respOrContext) => {
     result = reply(400, { error: '请求体解析失败或缺少 event 字段' });
   } else if (route === 'track') result = handleTrack(body, req.headers);
   else if (route === 'ai') result = await handleAi(body);
+  else if (route === 'redeem') result = await handleRedeem(body);
   else
     result = reply(404, {
       error: '未知路由：请在请求体里加 type:"track" 或 type:"ai"',

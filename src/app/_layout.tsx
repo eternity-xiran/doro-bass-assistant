@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { AppState, View, Text, StyleSheet, Platform } from 'react-native';
@@ -6,6 +6,8 @@ import { initAccountScope } from '../services/account-scope';
 import { syncPendingQuietly } from '../services/cloud';
 import { probeBackend } from '../services/backend-health';
 import { track } from '../services/telemetry';
+import ActivationGate from '../components/ActivationGate';
+import { activationRequired, isActivated } from '../services/activation';
 import { OfflineBanner } from '../components/OfflineBanner';
 
 type WebRuntimeGlobal = typeof globalThis & {
@@ -117,6 +119,8 @@ const styles = StyleSheet.create({
 });
 
 export default function RootLayout() {
+  // 激活闸门：构建时配了 EXPO_PUBLIC_ACTIVATION_URL 才启用
+  const [unlocked, setUnlocked] = useState(() => isActivated());
   // 启动先确认当前账号作用域，本机练习/问答/进度都按它隔离
   useEffect(() => {
     void initAccountScope();
@@ -143,13 +147,23 @@ export default function RootLayout() {
       <StatusBar style="light" />
       <OfflineBanner />
       <View style={styles.content}>
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: '#0B0A08' },
-            animation: 'slide_from_right',
-          }}
-        />
+        {/*
+          激活闸门：没激活时用闸门替换整个 Stack。
+          为什么替换而不是"跳转到某个路由"：
+          路由跳转有时间差，期间用户可能已经开始点别的页面了，
+          直接不渲染 Stack 就没有这个窗口。
+        */}
+        {activationRequired() && !unlocked ? (
+          <ActivationGate onUnlocked={() => setUnlocked(true)} />
+        ) : (
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: '#0B0A08' },
+              animation: 'slide_from_right',
+            }}
+          />
+        )}
       </View>
     </View>
   );

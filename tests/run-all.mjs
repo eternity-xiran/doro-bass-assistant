@@ -26,6 +26,7 @@ const suites = [
   ['backend-mode', 'backend-mode.test.js'],
   ['ai', 'ai.test.js'],
   ['telemetry', 'telemetry.test.js'],
+  ['activation', 'activation.test.js'],
 ];
 
 let failed = 0;
