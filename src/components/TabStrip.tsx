@@ -57,7 +57,7 @@ type Props = {
   cellWidth?: number;
 };
 
-/** 行序、行高、格宽都来自 services/tab-layout.ts（纯函数，有断言锁住） */
+/* 这几个常量只是给下面的 JSX 用；真值在 services/tab-layout.ts，那里有断言锁住 */
 const STRING_ROWS = TAB_ROWS;
 const ROW_HEIGHT = TAB_ROW_HEIGHT;
 const LABEL_WIDTH = 16;

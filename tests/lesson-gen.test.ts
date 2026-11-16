@@ -134,10 +134,19 @@ check('超出音域的音高判为不可弹', () => {
   assert.equal(isPlayable(63), true);
 });
 
-check('音名解析（含升号）', () => {
+check('音名解析：升号与降号都要认（同音异名）', () => {
   assert.equal(pitchClassOf('C'), 0);
   assert.equal(pitchClassOf('E'), 4);
   assert.equal(pitchClassOf('C#'), 1);
+  assert.equal(pitchClassOf('Db'), 1, '降号曾被静默当成 C');
+  assert.equal(pitchClassOf('Bb'), 10);
+  assert.equal(pitchClassOf('Eb'), 3);
+  assert.equal(pitchClassOf('C#'), pitchClassOf('Db'), '同音异名必须一致');
+});
+
+check('音名解析：小写、带空格也能用', () => {
+  assert.equal(pitchClassOf('e'), 4);
+  assert.equal(pitchClassOf(' a '), 9);
 });
 
 /* ---------------- 生成器 ---------------- */

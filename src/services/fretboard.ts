@@ -62,13 +62,30 @@ export function midiToName(midi: number): string {
   return `${NOTE_NAMES[((rounded % 12) + 12) % 12]}${Math.floor(rounded / 12) - 1}`;
 }
 
-/** 音名 → 音级（C=0 … B=11），用于生成器按「调」构音阶 */
+/**
+ * 音名 → 音级（C=0 … B=11），用于生成器按「调」构音阶。
+ *
+ * 支持两种写法：
+ *   - 升号：'C#' 'F#' …
+ *   - 降号：'Db' 'Bb' …（同音异名，教材里两种都会用，不认会静默算成 C）
+ * 解析不出来时返回 0 并在控制台留一条警告 —— 不抛异常，
+ * 因为课程数据是常量，崩掉整个页面比弹错一个音更糟糕。
+ */
 export function pitchClassOf(name: string): number {
-  const idx = NOTE_NAMES.indexOf(name.toUpperCase());
-  if (idx >= 0) return idx;
-  // 允许传入 "C#" / "Db" 这类；解析不了就当 C
-  const sharp = NOTE_NAMES.indexOf(`${name[0].toUpperCase()}#`);
-  return sharp >= 0 ? sharp : 0;
+  const text = (name || '').trim();
+  const letter = text.charAt(0).toUpperCase();
+  const accidental = text.slice(1);
+  const base = NOTE_NAMES.indexOf(letter);
+  if (base < 0) return fallback(name);
+  if (!accidental) return base;
+  if (accidental === '#') return (base + 1) % 12;
+  if (accidental === 'b') return (base + 11) % 12;
+  return fallback(name);
+}
+
+function fallback(name: string): number {
+  if (typeof console !== 'undefined') console.warn('[fretboard] 无法解析的音名：', name);
+  return 0;
 }
 
 export type FretNote = { midi: number; name: string; string: StringNumber; fret: number };

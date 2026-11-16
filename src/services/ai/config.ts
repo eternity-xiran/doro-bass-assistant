@@ -5,12 +5,15 @@
  * 本来就不经过任何对象存储。云函数唯一的作用是「藏 key」，而这对**自己用**没有意义。
  *
  * 优先顺序：
- *   1. 用户在设置里填的（存 SecureStore，见 setStoredAiKey）
+ *   1. 用户在设置里填的（存本机 KV，见 setStoredAiKey；**不是** SecureStore，未加密）
  *   2. 构建期环境变量 EXPO_PUBLIC_AI_CHAT_URL / EXPO_PUBLIC_AI_API_KEY / EXPO_PUBLIC_AI_MODEL
  *   3. 默认：阿里云百炼的 OpenAI 兼容端点，key 为空（= 不可用）
  *
  * 以后要做成给别人用的产品时，把 `chatUrl` 指向自己的转发代理即可，
  * 业务代码一行不用改（代理只转发，不碰提示词）。
+ *
+ * 也可以配 `EXPO_PUBLIC_AI_PROXY_URL`：没填 key 的用户自动走共享代理，
+ * 此时手机不保存任何 key（见 services/ai/route.ts 的三条路）。
  */
 import { storage, STORAGE_KEYS } from '../../utils/storage';
 import { resolveAiRoute } from './route';
