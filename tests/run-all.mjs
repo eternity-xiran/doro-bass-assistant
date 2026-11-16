@@ -28,6 +28,7 @@ const suites = [
   ['telemetry', 'telemetry.test.js'],
   ['activation', 'activation.test.js'],
   ['lesson-gen', 'lesson-gen.test.js'],
+  ['tab-layout', 'tab-layout.test.js'],
 ];
 
 let failed = 0;

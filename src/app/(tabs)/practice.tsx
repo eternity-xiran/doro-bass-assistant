@@ -17,6 +17,7 @@ import { findLesson, pickTodayLesson } from '../../constants/course-data';
 import { PracticeController, loadSettings, type EngineSnapshot } from '../../services/practice-engine';
 import { usePitchTracker } from '../../services/pitch-tracker';
 import PitchLiveCurve, { useLiveSamples } from '../../components/PitchLiveCurve';
+import TabStrip from '../../components/TabStrip';
 import { saveSession } from '../../services/local-store';
 import { loadProgressMap, recordSessionProgress } from '../../services/progress-store';
 import { adoptMediaFile } from '../../services/account-files';
@@ -332,6 +333,18 @@ export default function PracticeScreen() {
               <Text style={[styles.tapText, running ? { color: '#17130A' } : null]}>跟拍</Text>
             </Pressable>
           </View>
+
+          {/*
+            本课音型用 TAB 画出来。
+            为什么放在这里而不是塞进「该弹的音」：
+            「该弹的音」回答"这一拍弹什么"，TAB 回答"整段长什么样、现在到第几格"，
+            是两个层次的信息，混在一起反而看不清。
+          */}
+          <TabStrip
+            pattern={lesson.pattern}
+            activeIndex={running ? patternIndex : undefined}
+            background={palette.bgCard}
+          />
 
           {running ? (
             <>
