@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import SafeView from '../../components/SafeView';
 import { Card, Tag } from '../../components/ui';
 import { Icon } from '../../components/icons';
+import TabThumb from '../../components/TabThumb';
 import { COURSE_UNITS, MASTER_THRESHOLD } from '../../constants/course-data';
 import { loadProgressMap } from '../../services/progress-store';
 import { subscribeScope } from '../../services/account-scope';
@@ -107,6 +108,8 @@ function LessonRow({
             <Tag label={`${lesson.bpmRange[0]}-${lesson.bpmRange[1]} BPM`} tone="lime" />
             {best != null ? <Tag label={`最佳 ${Math.round(best)}`} tone={best >= MASTER_THRESHOLD ? 'lime' : 'amber'} /> : null}
           </View>
+          {/* 缩略 TAB：选课之前就能看出"这首大概弹什么"，比读文字快 */}
+          <TabThumb pattern={lesson.pattern} />
         </View>
         <Icon name={expanded ? 'close' : 'info'} size={18} color={palette.textDim} />
       </Pressable>

@@ -28,6 +28,7 @@ import {
   withDescending,
 } from '../src/services/lesson-gen';
 import { detectPitch, freqToMidi, midiToFreq } from '../src/utils/pitch';
+import { COURSE_UNITS } from '../src/constants/course-data';
 
 let pass = 0;
 let fail = 0;
@@ -300,6 +301,52 @@ check('toFretNotes 会跳过不可弹的音而不是报错', () => {
 });
 
 /* ---------------- 打印生成结果（便于人工看） ---------------- */
+
+
+/* ---------------- 课程数据（转调后的回归） ---------------- */
+
+check('所有课程的音型都在贝斯音域内且可弹', () => {
+  for (const unit of COURSE_UNITS) {
+    for (const lesson of unit.lessons) {
+      assert.ok(lesson.pattern.length > 0, `${lesson.title} 没有音型`);
+      for (const n of lesson.pattern) {
+        assert.ok(isPlayable(n.midi), `${lesson.title} 有不可弹的音 midi=${n.midi} (${n.name})`);
+      }
+    }
+  }
+});
+
+check('所有课程的音都带弦号/品位，且与 MIDI 自洽', () => {
+  for (const unit of COURSE_UNITS) {
+    for (const lesson of unit.lessons) {
+      for (const n of lesson.pattern) {
+        assert.ok(n.string != null && n.fret != null, `${lesson.title} 的音缺弦号/品位：${n.name}`);
+        assert.equal(
+          OPEN_MIDI[n.string as 1 | 2 | 3 | 4] + (n.fret as number),
+          n.midi,
+          `${lesson.title} 的 ${n.name} 弦品与 MIDI 不符`,
+        );
+      }
+    }
+  }
+});
+
+check('「空弦长音」这一课必须用真实空弦 28/33/38/43（曾经高一个八度）', () => {
+  const lesson = COURSE_UNITS.flatMap((u) => u.lessons).find((l) => l.title.includes('空弦长音'));
+  assert.ok(lesson, '找不到「空弦长音」这一课');
+  const midis = [...new Set((lesson as NonNullable<typeof lesson>).pattern.map((n) => n.midi))].sort((a, b) => a - b);
+  assert.deepEqual(midis, [28, 33, 38, 43]);
+});
+
+check('课程里没有任何音高于 1 弦 12 品（新手课不该跑到高把位）', () => {
+  for (const unit of COURSE_UNITS) {
+    for (const lesson of unit.lessons) {
+      for (const n of lesson.pattern) {
+        assert.ok(n.midi <= 55, `${lesson.title} 出现 midi=${n.midi}（超过 1 弦 12 品）`);
+      }
+    }
+  }
+});
 
 console.log('\n生成结果预览：');
 for (const u of generateBasicUnits()) {
