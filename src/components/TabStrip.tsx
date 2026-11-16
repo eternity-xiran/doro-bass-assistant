@@ -55,6 +55,13 @@ type Props = {
   background?: string;
   /** 每格宽度 */
   cellWidth?: number;
+  /**
+   * 按拍着色（复盘用）：下标对应 pattern 的下标。
+   *   'bad' —— 这一拍弹错了/没弹（红）
+   *   其余  —— 正常色
+   * 没给某个下标就不上色，避免把"没测到"画成"弹得好"。
+   */
+  marks?: Array<'ok' | 'bad' | undefined>;
 };
 
 /* 这几个常量只是给下面的 JSX 用；真值在 services/tab-layout.ts，那里有断言锁住 */
@@ -68,6 +75,7 @@ export default function TabStrip({
   beatsPerBar = 4,
   background = palette.bgCard,
   cellWidth = TAB_CELL_WIDTH,
+  marks,
 }: Props) {
   const scrollRef = useRef<ScrollView>(null);
   const count = Math.max(1, pattern.length);
@@ -124,6 +132,7 @@ export default function TabStrip({
             {/* 音符：行列位置全部由 layoutTab 算，组件只负责画 */}
             {layoutTab(pattern, cellWidth, ROW_HEIGHT).map((cell) => {
               const isActive = activeIndex != null && cell.index % count === activeIndex % count;
+              const mark = marks?.[cell.index];
               return (
                 <View
                   key={`${cell.midi}-${cell.index}`}
@@ -137,7 +146,13 @@ export default function TabStrip({
                     },
                   ]}
                 >
-                  <Text style={[styles.fretText, isActive ? styles.fretTextActive : null]}>
+                  <Text
+                    style={[
+                      styles.fretText,
+                      mark === 'bad' ? styles.fretTextBad : null,
+                      isActive ? styles.fretTextActive : null,
+                    ]}
+                  >
                     {cell.fret}
                   </Text>
                 </View>
@@ -201,4 +216,6 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   fretTextActive: { color: palette.amber },
+  // 复盘里的「这一拍弹错了」；比高亮更优先，因为它说的是事实而不是位置
+  fretTextBad: { color: palette.danger },
 });

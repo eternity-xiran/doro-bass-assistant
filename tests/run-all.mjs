@@ -29,6 +29,7 @@ const suites = [
   ['activation', 'activation.test.js'],
   ['lesson-gen', 'lesson-gen.test.js'],
   ['tab-layout', 'tab-layout.test.js'],
+  ['report-marks', 'report-marks.test.js'],
 ];
 
 let failed = 0;

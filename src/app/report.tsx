@@ -6,6 +6,9 @@ import { Button, Card, SectionTitle, Tag } from '../components/ui';
 import { Icon } from '../components/icons';
 import { MiniScore, ScoreRing } from '../components/ScoreRing';
 import { ProgressCompare } from '../components/ProgressCompare';
+import TabStrip from '../components/TabStrip';
+import { findLesson } from '../constants/course-data';
+import { countBad, marksFromNoteResults } from '../services/report-marks';
 import { getPreviousSession, getSession, updateSessionAdvice } from '../services/local-store';
 import { requestPostureReview, syncSession } from '../services/cloud';
 import { palette, radius, scoreColor, spacing, typography } from '../constants/theme';
@@ -162,6 +165,18 @@ export default function ReportScreen() {
       ? '下次练习前，把右手支点固定在第 24 品附近，慢速空弦 1 分钟。'
       : '可以按原计划继续下一课，保持当前速度稳定重复两遍再提速。';
 
+  /*
+   * 复盘用的两样东西：
+   *   thisLesson —— 从 lessonId 找回这一课，拿到音型（TAB 要画它）
+   *   marks      —— 把逐音符结果压成「每拍好/坏」，喂给 TAB 上色
+   * 两者都可能没有（老记录没有 lessonId、麦克风没启动），所以下面都要判空。
+   */
+  const thisLesson = findLesson(record.lessonId);
+  const marks = thisLesson
+    ? marksFromNoteResults(record.noteResults, thisLesson.pattern.length)
+    : null;
+  const badBeats = countBad(marks);
+
   return (
     <SafeView edges={['top', 'bottom']} style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
@@ -253,6 +268,32 @@ export default function ReportScreen() {
             </Text>
           </View>
         </Card>
+
+        {/*
+          这次弹的音型（TAB）。
+          为什么放这里：上面是"弹对几成"的数字，下面是逐音符明细，
+          中间缺一个「到底是哪几个音出问题」的整体视图，TAB 正好填这个空。
+        */}
+        {thisLesson ? (
+          <>
+            <SectionTitle
+              title="这次弹的音型"
+              action={marks ? (badBeats > 0 ? `${badBeats} 拍出过问题` : '全部命中') : undefined}
+            />
+            <Card style={styles.tabCard}>
+              <TabStrip
+                pattern={thisLesson.pattern}
+                marks={marks ?? undefined}
+                background={palette.bgCard}
+              />
+              <Text style={styles.tabHint}>
+                {marks
+                  ? '红色的拍是这次「弹错音」或「没弹」的地方（多遍里只要有一遍出问题就标红）。音名对、只是音分偏的情况不标红，看上面「平均音高偏差」。'
+                  : '这次没有逐音判定（麦克风没启动或没测到），音型只作对照，不代表弹得对错。'}
+              </Text>
+            </Card>
+          </>
+        ) : null}
 
         {/* 逐音符明细 */}
         {record.pitchSource === 'acoustic' && (record.noteResults?.length ?? 0) > 0 ? (
@@ -473,6 +514,8 @@ const styles = StyleSheet.create({
   scoreItem: { flex: 1, alignItems: 'center', backgroundColor: palette.bgCard, borderRadius: radius.md, paddingVertical: spacing.md, borderWidth: 1, borderColor: 'rgba(244,239,230,0.06)' },
   scoreLabel: { fontSize: 13, color: palette.text, fontWeight: '600', marginTop: spacing.sm },
   scoreHint: { fontSize: 11, color: palette.textDim, marginTop: 2, textAlign: 'center', paddingHorizontal: 4 },
+  tabCard: { gap: spacing.sm },
+  tabHint: { fontSize: 12, color: palette.textDim, lineHeight: 18 },
   noteCard: { gap: spacing.sm },
   noteRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   noteLabel: { ...typography.body, color: palette.textDim },
