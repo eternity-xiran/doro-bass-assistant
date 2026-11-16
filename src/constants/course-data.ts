@@ -1,29 +1,27 @@
 import type { CourseUnit, Lesson, LessonProgress } from '../types/bass';
+import { generateBasicUnits } from '../services/lesson-gen';
 
-/** 音名工具：MIDI → 名称 */
-const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+/**
+ * 音名与指板换算统一放在 services/fretboard.ts。
+ *
+ * 【为什么改】原来这里写的是 E1=MIDI 40（=82.41Hz，其实是 E2），
+ * 整张调弦表高了一个八度，导致用户弹对低音 E 也被判成「低了 12 个半音」。
+ * 现在真值：E1=28 / A1=33 / D2=38 / G2=43，并有回归断言锁住。
+ */
+import {
+  BASS_TUNING,
+  midiToName as midiToNameImpl,
+  noteAt as noteAtImpl,
+} from '../services/fretboard';
 
-export function midiToName(midi: number): string {
-  const name = NOTE_NAMES[midi % 12];
-  const octave = Math.floor(midi / 12) - 1;
-  return `${name}${octave}`;
-}
+export const midiToName = midiToNameImpl;
 
-/** 贝斯标准调弦空弦 MIDI：E1=40 A1=45 D2=50 G2=55 */
-export const TUNING = [
-  { midi: 40, name: 'E1', string: 4 },
-  { midi: 45, name: 'A1', string: 3 },
-  { midi: 50, name: 'D2', string: 2 },
-  { midi: 55, name: 'G2', string: 1 },
-];
-
-/** 弦号 → 空弦 MIDI：4=E1(40) 3=A1(45) 2=D2(50) 1=G2(55) */
-const OPEN_MIDI: Record<number, number> = { 4: 40, 3: 45, 2: 50, 1: 55 };
+/** 贝斯标准调弦空弦 MIDI：E1=28 A1=33 D2=38 G2=43 */
+export const TUNING = BASS_TUNING;
 
 /** 按「弦号 + 品位」生成一个音（曲目库用，保证 App 里能显示 4 弦 7 品） */
-function noteAt(string: number, fret: number): { midi: number; name: string; string: number; fret: number } {
-  const midi = (OPEN_MIDI[string] ?? 40) + fret;
-  return { midi, name: midiToName(midi), string, fret };
+function noteAt(string: number, fret: number) {
+  return noteAtImpl(string as 1 | 2 | 3 | 4, fret);
 }
 
 function patternOf(notes: Array<[number, number | null]>): { midi: number; name: string }[] {
@@ -673,6 +671,8 @@ export const COURSE_UNITS: CourseUnit[] = [
       ),
     ],
   },
+  // 基本功生成练习：音阶/琶音/根音五度，由 services/lesson-gen.ts 按调与把位产出
+  ...generateBasicUnits(),
 ];
 
 export const ALL_LESSONS: Lesson[] = COURSE_UNITS.flatMap((u) => u.lessons);

@@ -27,6 +27,7 @@ const suites = [
   ['ai', 'ai.test.js'],
   ['telemetry', 'telemetry.test.js'],
   ['activation', 'activation.test.js'],
+  ['lesson-gen', 'lesson-gen.test.js'],
 ];
 
 let failed = 0;
