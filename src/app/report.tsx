@@ -7,10 +7,10 @@ import { Icon } from '../components/icons';
 import { MiniScore, ScoreRing } from '../components/ScoreRing';
 import { ProgressCompare } from '../components/ProgressCompare';
 import TabStrip from '../components/TabStrip';
-import { findLesson } from '../constants/course-data';
+import { ALL_LESSONS, MASTER_THRESHOLD, findLesson } from '../constants/course-data';
 import { countBad, marksFromNoteResults } from '../services/report-marks';
 import { getPreviousSession, getSession, updateSessionAdvice } from '../services/local-store';
-import { requestPostureReview, syncSession } from '../services/cloud';
+import { requestPostureReview } from '../services/cloud';
 import { palette, radius, scoreColor, spacing, typography } from '../constants/theme';
 import type { NoteResult, PostureLogEntry, PracticeIssue, PracticeSessionRecord } from '../types/bass';
 
@@ -68,8 +68,6 @@ export default function ReportScreen() {
   const [record, setRecord] = useState<PracticeSessionRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [adviceLoading, setAdviceLoading] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-  const [syncMsg, setSyncMsg] = useState<string | null>(null);
   /** 同一课上一次练习：用来算「比上次好不好」 */
   const [previous, setPrevious] = useState<PracticeSessionRecord | null>(null);
   const [prevLoaded, setPrevLoaded] = useState(false);
@@ -137,18 +135,6 @@ export default function ReportScreen() {
     }
   }, []);
 
-  const doSync = useCallback(async () => {
-    if (!record) return;
-    setSyncing(true);
-    setSyncMsg(null);
-    try {
-      const ok = await syncSession(record);
-      setSyncMsg(ok ? '已同步到云端账号' : '未登录或网络不可用，记录已保存在本机');
-      if (ok) setRecord({ ...record, synced: true });
-    } finally {
-      setSyncing(false);
-    }
-  }, [record]);
 
   if (loading) {
     return (
@@ -185,6 +171,17 @@ export default function ReportScreen() {
     ? marksFromNoteResults(record.noteResults, thisLesson.pattern.length)
     : null;
   const badBeats = countBad(marks);
+
+  /*
+   * 下一课：课程是线性数组，取当前课的下一节。
+   * 找不到（老记录没有 lessonId、或已经是最后一课）就退回"再练一遍"。
+   */
+  const lessonIndex = record?.lessonId
+    ? ALL_LESSONS.findIndex((l) => l.id === record.lessonId)
+    : -1;
+  const nextLesson = lessonIndex >= 0 ? (ALL_LESSONS[lessonIndex + 1] ?? null) : null;
+  /** 达到掌握线才建议跳下一课；没测到总分时按"没通过"处理，宁可多练一遍 */
+  const passed = (record?.overallScore ?? 0) >= MASTER_THRESHOLD;
 
   return (
     <SafeView edges={['top', 'bottom']} style={{ flex: 1 }}>
@@ -453,13 +450,34 @@ export default function ReportScreen() {
 
         {/* 操作 */}
         <View style={styles.actions}>
+          {/*
+            主按钮跟着成绩走：
+              ≥ 掌握线 且 有下一课 → 进入下一课（课程是线性的，用户不用自己翻）
+              否则 → 同课再来一次（稳一遍比跳课更有用）
+          */}
+          {passed && nextLesson ? (
+            <Button
+              label={`进入下一课：${nextLesson.title}`}
+              icon={<Icon name="play" size={18} color="#17130A" />}
+              onPress={() =>
+                router.replace({ pathname: '/practice', params: { lessonId: nextLesson.id } })
+              }
+            />
+          ) : (
+            <Button
+              label="再练一遍"
+              icon={<Icon name="refresh" size={18} color="#17130A" />}
+              onPress={() => router.replace({ pathname: '/practice', params: { lessonId: record.lessonId ?? '' } })}
+            />
+          )}
+
+          {/* 练习里看不到手型；要看姿势必须去录像复盘，所以这里给一个直达入口 */}
           <Button
-            label="再来一次"
-            icon={<Icon name="refresh" size={18} color="#17130A" />}
-            onPress={() => router.replace({ pathname: '/practice', params: { lessonId: record.lessonId ?? '' } })}
+            label="去录像复盘（看手型）"
+            variant="secondary"
+            onPress={() => router.push('/recording')}
           />
-          <Button label={record.synced ? '同步到云端账号' : '保存到我的记录'} variant="secondary" loading={syncing} onPress={() => void doSync()} />
-          {syncMsg ? <Text style={styles.syncMsg}>{syncMsg}</Text> : null}
+
           <Button label="返回首页" variant="ghost" onPress={() => router.replace('/')} />
         </View>
       </ScrollView>
@@ -572,5 +590,4 @@ const styles = StyleSheet.create({
   nextCard: { gap: 4 },
   nextLabel: { fontSize: 12, fontWeight: '700', color: palette.lime },
   actions: { marginTop: spacing.xl, gap: spacing.sm },
-  syncMsg: { fontSize: 12, color: palette.textDim, textAlign: 'center' },
 });

@@ -53,15 +53,11 @@ export default function ProfileScreen() {
     saveSettings(next);
   };
 
-  const doSync = async () => {
-    if (!userId) {
-      setShowLogin(true);
-      return;
-    }
-    const n = await flushUnsynced();
-    Alert.alert('同步完成', n > 0 ? `已上传 ${n} 条练习记录到云端账号` : '没有需要同步的记录');
-    void refresh();
-  };
+  /*
+   * 这里原来有 doSync()（把未上传记录刷到 Supabase）。
+   * 后端在当前网络下连不通，调用只会弹「同步失败」，按钮已移除，函数一并删掉。
+   */
+
 
   /** 删除我的数据：两步确认，避免误触；账号本身保留 */
   const confirmPurge = () => {
@@ -150,20 +146,22 @@ export default function ProfileScreen() {
         {/* 账号卡 */}
         <Card style={styles.accountCard}>
           <View style={styles.avatar}>
-            <Icon name="person" size={28} color={userId ? palette.amber : palette.textDim} />
+            <Icon name="person" size={28} color={palette.textDim} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.accountTitle}>{userId ? '已登录' : '游客模式'}</Text>
+            <Text style={styles.accountTitle}>本机模式</Text>
             <Text style={styles.accountSub}>
-              {userId ? '练习记录可同步到云端，换设备也能找回' : '不登录也能完整练习，数据保存在本机'}
+              练习记录、录音都只保存在这台设备上，不上传任何服务器。
             </Text>
           </View>
-          {userId ? (
-            <Tag label="已绑定" tone="lime" />
-          ) : (
-            <Button small label="登录" variant="secondary" onPress={() => setShowLogin(true)} />
-          )}
+          <Tag label="离线可用" tone="neutral" />
         </Card>
+        {/*
+          这里原来有「登录 / 注册」按钮，走的是 Supabase 账号体系。
+          而 Supabase 的域名在常见网络下解析不到，点了必然失败 ——
+          属于"看得见但点不通"的入口，已移除。数据层本来就是本机优先，
+          去掉登录对功能没有任何影响。
+        */}
 
         {/* 统计概览 */}
         <SectionTitle title="练习概览" />
@@ -348,7 +346,7 @@ export default function ProfileScreen() {
         </Card>
 
         <View style={styles.actions}>
-          <Button label="同步未上传记录" variant="secondary" onPress={() => void doSync()} icon={<Icon name="refresh" size={18} color={palette.text} />} />
+          {/* 云同步按钮已移除：后端连不上，点了只会弹"同步失败"，属于假入口 */}
           <Button
             label="导出本机数据（JSON）"
             variant="secondary"
@@ -366,14 +364,7 @@ export default function ProfileScreen() {
               });
             }}
           />
-          {userId ? (
-            <Button label="退出登录" variant="ghost" onPress={async () => {
-              const { supabase } = await import('../../supabase/client');
-              await supabase.auth.signOut();
-              setUserId(null);
-              Alert.alert('已退出登录', '本账号的记录已隐藏，重新登录就能看到；游客模式下看到的只是这台设备上未绑定账号的记录。');
-            }} />
-          ) : null}
+          {/* 「退出登录」已移除：没有登录入口时它永远不渲染，留着只会让人以为还有账号体系 */}
         </View>
 
         {/* 条款与数据 */}
@@ -402,6 +393,10 @@ export default function ProfileScreen() {
         </Card>
       </ScrollView>
 
+      {/*
+        登录弹窗保留但**已无触发入口**：Supabase 在当前网络下解析不到，
+        登录必然失败。以后若换可达后端，把入口加回来即可。
+      */}
       <LoginModal
         visible={showLogin}
         onClose={() => setShowLogin(false)}
