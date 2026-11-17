@@ -10,6 +10,7 @@ import {
   useAudioRecorderState,
 } from 'expo-audio';
 import * as Speech from 'expo-speech';
+import * as Haptics from 'expo-haptics';
 import SafeView from '../../components/SafeView';
 import { Button, Card, Tag } from '../../components/ui';
 import { Icon } from '../../components/icons';
@@ -41,11 +42,18 @@ export default function PracticeScreen() {
   trackerRef.current = tracker;
 
   const [snap, setSnap] = useState<EngineSnapshot | null>(null);
+  /** 供回调读取"当前是否在练"，避免把 snap 塞进 useCallback 依赖里导致频繁重建 */
+  const runningRef = useRef(false);
   const getLivePoints = useCallback(() => trackerRef.current.getLivePoints(), []);
+  runningRef.current = !!snap?.running;
   const livePoints = useLiveSamples(getLivePoints, !!snap?.running && !!snap?.pitchListening);
   const [bpm, setBpm] = useState(lesson?.bpmRange[0] ?? settings.defaultBpm);
   const [starting, setStarting] = useState(false);
   const [micReady, setMicReady] = useState(false);
+  /** 预备拍剩余拍数；null = 不在预备拍阶段 */
+  const [countIn, setCountIn] = useState<number | null>(null);
+  /** 跟拍键开关：默认开启（麦克风没开时它是唯一能记节奏的手段） */
+  const [tapOn, setTapOn] = useState(true);
   const [finishing, setFinishing] = useState(false);
   /** 上次没练完的草稿：用于「接着上次练」 */
   const [draft, setDraft] = useState<PracticeDraft | null>(null);
@@ -85,6 +93,26 @@ export default function PracticeScreen() {
     setStarting(true);
     try {
       await ensureMic();
+
+      /*
+       * 8 拍预备拍。
+       *
+       * 【为什么要有】新手最常犯的错是"还没数清就下手"。
+       * 直接开始计时会导致前两拍全是 missed，分数被冤枉地拉低。
+       * 给 8 拍（两小节 4/4）让手先跟上速度，再正式计时。
+       *
+       * 用触感（Haptics）而不是音频：引擎自身的节拍也是触感 + 视觉，
+       * 这里保持一致，避免两套节拍声打架。第 1 拍重一点，提示"就是现在"。
+       */
+      const beatMs = 60000 / bpm;
+      for (let i = 8; i >= 1; i -= 1) {
+        setCountIn(i);
+        void Haptics.impactAsync(
+          i === 1 ? Haptics.ImpactFeedbackStyle.Heavy : Haptics.ImpactFeedbackStyle.Light,
+        ).catch(() => {});
+        await new Promise((r) => setTimeout(r, beatMs));
+      }
+      setCountIn(null);
 
       const ctrl = new PracticeController(lesson, bpm, trackerRef.current);
       controllerRef.current = ctrl;
@@ -204,9 +232,25 @@ export default function PracticeScreen() {
     }
   }, [lesson, finishing, recorder, bpm, router]);
 
+  /**
+   * 跟拍键。
+   *
+   * 之前的实现是 `disabled={!running}` —— 没开始练习时按键是灰的、点了没反应，
+   * 用起来就像"这个键坏了"。现在改成两种状态都响应：
+   *   - 练习中 + 开关打开：按一下记一拍（这是它的本职）
+   *   - 练习中 + 长按：关掉跟拍（避免误触时一直在记假拍）
+   *   - 未开始：按一下切换开关（先设好再练）
+   */
   const tapBeat = useCallback(() => {
+    if (!runningRef.current) {
+      setTapOn((v) => !v);
+      return;
+    }
+    if (!tapOn) return;
     controllerRef.current?.registerTap();
-  }, []);
+  }, [tapOn]);
+
+  const toggleTap = useCallback(() => setTapOn((v) => !v), []);
 
   /** 退出练习：把速度与已练时长存成草稿，下次进来能接着练 */
   const quit = useCallback(() => {
@@ -264,6 +308,20 @@ export default function PracticeScreen() {
   return (
     <SafeView edges={['top', 'bottom']} style={{ flex: 1 }}>
       <View style={styles.container}>
+        {/*
+          预备拍遮罩：盖住整页，避免用户在手忙脚乱时误触。
+          用视觉 + 触感报拍（引擎自身的节拍也是这两样，保持同一套反馈）。
+        */}
+        {countIn != null ? (
+          <View style={styles.countOverlay} pointerEvents="auto">
+            <Text style={styles.countLabel}>预备拍</Text>
+            <Text style={styles.countNumber}>{countIn}</Text>
+            <Text style={styles.countHint}>
+              {bpm} BPM · {countIn === 1 ? '现在就开始' : '跟着节奏准备'}
+            </Text>
+          </View>
+        ) : null}
+
         {/* 顶栏：本次练什么 + 现在在听什么。练习过程不开相机 */}
         <View style={styles.hero}>
           <View style={styles.heroTags}>
@@ -328,9 +386,23 @@ export default function PracticeScreen() {
                 </Text>
               ) : null}
             </View>
-            <Pressable onPress={tapBeat} disabled={!running} style={({ pressed }) => [styles.tapPad, pressed && styles.tapPressed, !running ? styles.tapDisabled : null]}>
-              <Icon name="music" size={26} color={running ? '#17130A' : palette.textDim} />
-              <Text style={[styles.tapText, running ? { color: '#17130A' } : null]}>跟拍</Text>
+            <Pressable
+              onPress={tapBeat}
+              onLongPress={toggleTap}
+              delayLongPress={500}
+              style={({ pressed }) => [
+                styles.tapPad,
+                pressed && styles.tapPressed,
+                tapOn ? styles.tapOn : styles.tapDisabled,
+              ]}
+            >
+              <Icon name="music" size={26} color={tapOn ? '#17130A' : palette.textDim} />
+              <Text style={[styles.tapText, tapOn ? { color: '#17130A' } : null]}>
+                跟拍{tapOn ? '' : '（关）'}
+              </Text>
+              <Text style={[styles.tapHint, tapOn ? { color: 'rgba(23,19,10,0.65)' } : null]}>
+                {running ? '点=打拍 长按=关' : '点=开关'}
+              </Text>
             </Pressable>
           </View>
 
@@ -464,6 +536,21 @@ function formatTime(sec: number): string {
 }
 
 const styles = StyleSheet.create({
+  countOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(11,10,8,0.94)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 20,
+    gap: 8,
+  },
+  countLabel: { ...typography.caption, color: palette.amber, letterSpacing: 4 },
+  countNumber: { fontSize: 96, fontWeight: '800', color: palette.text, fontVariant: ['tabular-nums'] },
+  countHint: { ...typography.caption, color: palette.textDim },
   container: { flex: 1, backgroundColor: palette.bg },
   entryScroll: { flexGrow: 1, padding: spacing.lg, paddingTop: spacing.xxl, gap: spacing.sm },
   entryKicker: { ...typography.label, color: palette.amber },
@@ -515,6 +602,9 @@ const styles = StyleSheet.create({
   tapPad: { flex: 1, borderRadius: radius.md, backgroundColor: 'rgba(244,239,230,0.08)', alignItems: 'center', justifyContent: 'center', gap: 4, borderWidth: 1, borderColor: 'rgba(244,239,230,0.12)' },
   tapPressed: { backgroundColor: palette.amber, transform: [{ scale: 0.97 }] },
   tapDisabled: { opacity: 0.4 },
+  /** 开启态：亮琥珀底，和"正在记拍"这件事对应上 */
+  tapOn: { backgroundColor: palette.amber, borderColor: palette.amber },
+  tapHint: { fontSize: 10, color: 'rgba(244,239,230,0.45)' },
   tapText: { fontSize: 12, fontWeight: '700', color: palette.textDim },
   metricsRow: { flexDirection: 'row', gap: spacing.sm },
   metric: { flex: 1, alignItems: 'center', backgroundColor: palette.bgCard, borderRadius: radius.sm, paddingVertical: spacing.sm, borderWidth: 1, borderColor: 'rgba(244,239,230,0.06)' },

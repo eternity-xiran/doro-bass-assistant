@@ -10,7 +10,7 @@
  *   - 录完自动走：上传 → 抽帧 → 逐帧看动作 → 生成报告，全程只报**已处理的帧数**，不编百分比。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { requestRecordingPermissionsAsync } from 'expo-audio';
@@ -86,8 +86,21 @@ export default function RecordingScreen() {
     result: null,
   });
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  /** 相机挂载失败的具体原因（设备被占用、被系统策略禁用等），用于给用户一句能懂的话 */
+  const [cameraError, setCameraError] = useState<string | null>(null);
   const [micGranted, setMicGranted] = useState<boolean | null>(null);
   const [hint, setHint] = useState<string | null>(null);
+
+  /*
+   * 首次进入就请求相机权限。
+   * 之前只在"点开始"时才请求，如果那时用户没注意弹窗直接按了别处，
+   * 表现就是"摄像头一直打不开"。提前问，问题当场暴露。
+   */
+  useEffect(() => {
+    if (cameraPermission && !cameraPermission.granted && cameraPermission.canAskAgain) {
+      void requestCameraPermission();
+    }
+  }, [cameraPermission, requestCameraPermission]);
 
   const rec = useDualRecorder(cameraRef);
   const judge = useRecordingJudge();
@@ -456,8 +469,29 @@ export default function RecordingScreen() {
         {cameraPermission && !cameraPermission.granted ? (
           <Card style={styles.noticeCard}>
             <Text style={styles.noticeTitle}>需要相机权限</Text>
-            <Text style={styles.noticeText}>录制的是你的手和琴，画面只传到你自己的账号下。授权后才能开始。</Text>
-            <Button label="授权相机" small onPress={() => void requestCameraPermission()} />
+            <Text style={styles.noticeText}>
+              {cameraPermission.canAskAgain
+                ? '录制的是你的手和琴，画面只留在你自己的设备上。授权后才能开始。'
+                : '相机权限已被拒绝，而且系统不会再弹窗。请到「设置 → 应用 → doro贝斯助手 → 权限」里手动打开相机。'}
+            </Text>
+            {cameraPermission.canAskAgain ? (
+              <Button label="授权相机" small onPress={() => void requestCameraPermission()} />
+            ) : (
+              <Button
+                label="去设置里打开"
+                small
+                onPress={() => {
+                  void Linking.openSettings().catch(() => {});
+                }}
+              />
+            )}
+          </Card>
+        ) : null}
+
+        {cameraError ? (
+          <Card style={styles.noticeCard}>
+            <Text style={styles.noticeTitle}>摄像头打不开</Text>
+            <Text style={styles.noticeText}>{cameraError}</Text>
           </Card>
         ) : null}
 
@@ -473,6 +507,21 @@ export default function RecordingScreen() {
             // 上传时整段读进 JS 内存会直接 OOM。720p / 2Mbps 下 3 分钟约 45MB。
             videoQuality="720p"
             videoBitrate={2_000_000}
+            /*
+             * 相机打不开时不要只留一片黑。
+             * expo-camera 在设备被占用、系统策略禁用等情况下会走这里，
+             * 把原始信息翻成一句能照着做的话。
+             */
+            onMountError={(e: { message?: string }) => {
+              const msg = e?.message ?? '未知原因';
+              setCameraError(
+                /permission/i.test(msg)
+                  ? '系统拒绝了相机权限，请到设置里手动打开。'
+                  : /in use|busy|occupied/i.test(msg)
+                    ? '摄像头正被其他应用占用，关掉那个应用再试。'
+                    : `相机初始化失败：${msg}`,
+              );
+            }}
           />
             {rec.phase === 'countdown' ? (
               <View style={styles.overlay}>
