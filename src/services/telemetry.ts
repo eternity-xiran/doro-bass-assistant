@@ -20,10 +20,13 @@ export type { TelemetryProps };
 /** 埋点事件名。新增事件请只加在这里，避免各处拼字符串。 */
 export type TelemetryEvent =
   | 'app_open'
+  | 'practice_start'
   | 'practice_done'
   | 'recording_done'
   | 'live_practice_done'
-  | 'export_done';
+  | 'export_done'
+  | 'recording_start'
+  | 'error';
 
 
 const ENDPOINT = process.env.EXPO_PUBLIC_TELEMETRY_URL || '';

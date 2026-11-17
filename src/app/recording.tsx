@@ -293,6 +293,8 @@ export default function RecordingScreen() {
       });
 
       if (!result.ok) {
+        // 埋点：分析在哪一步失败的（extract / upload / analyze）
+        track('error', { where: 'analyze', code: result.stage });
         if (jobId) void markJobFailed(jobId, result.stage, result.message);
         // 抽帧/看画面失败，但音频轨仍然算得出来 —— 同样退到本地报告
         openLocalReport(`画面分析没做成（${result.message}），这份报告只包含音频轨。`);
@@ -371,6 +373,7 @@ export default function RecordingScreen() {
       const res = await requestCameraPermission();
       if (res.granted) setHint('相机权限已获取，请再点一次「开始录制」。');
       else setHint('没有相机权限，无法录制。');
+      track('error', { where: 'camera', code: 'permission_denied' });
       return;
     }
     if (micGranted === false) {
@@ -379,6 +382,7 @@ export default function RecordingScreen() {
       if (!res.granted) {
         setHint('没有麦克风权限，录音会为空，本次不开始录制。');
         return;
+        track('error', { where: 'mic', code: 'permission_denied' });
       }
     }
 
@@ -393,6 +397,8 @@ export default function RecordingScreen() {
     lastProgressWriteRef.current = 0;
     setFlow({ phase: 'idle' });
 
+    // 埋点：权限都过了、马上开录（录像漏斗第二级）
+    track('recording_start', { bpm, lesson: lesson ? 1 : 0 });
     const targetLesson = lesson;
     const targetBpm = bpm;
     void rec.start((audioStartMs) => {

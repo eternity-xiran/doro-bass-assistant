@@ -120,10 +120,14 @@ export default function PracticeScreen() {
       // 启动实时 PCM 采集；失败则引擎自动退回跟拍估算口径
       if (micReady) {
         const ok = await trackerRef.current.start();
+        // 麦克风起不来会退回跟拍口径，准确率会掉——这条能解释「分数为什么低」
+        if (!ok) track('error', { where: 'mic', code: 'start_failed' });
         ctrl.markPitchListening(ok);
         trackerRef.current.reset();
       }
       ctrl.start();
+      // 埋点：进到这里说明倒计时走完、真的要练了（漏斗第二级）
+      track('practice_start', { bpm, mic: micReady ? 1 : 0 });
       if (micReady) {
         try {
           await recorder.prepareToRecordAsync();
@@ -176,8 +180,17 @@ export default function PracticeScreen() {
       }
       Speech.stop();
 
+      if (result) {
+        // 埋点：短练习也要发，否则"试一下就退"在数据里完全消失
+        // （存练习记录的门槛仍然是 3 秒，这里只改统计口径）
+        track('practice_done', {
+          durationSec: result.elapsedSec,
+          accuracy: result.accuracyScore,
+          tooShort: result.elapsedSec > 3 ? 0 : 1,
+        });
+      }
+
       if (result && result.elapsedSec > 3) {
-        track('practice_done', { durationSec: result.elapsedSec, accuracy: result.accuracyScore });
         // 总分：节奏没测到就只用音准，不拿 0 顶替（避免"没测也扣 40%"）
         const overall = computeOverall(result.accuracyScore, result.rhythmScore);
         const record: PracticeSessionRecord = {
