@@ -6,6 +6,7 @@
  */
 import { readAiConfig } from './config';
 import { proxyEndpoint, resolveAiRoute } from './route';
+import { appTokenHeaders } from '../app-token';
 import { extractJsonObject } from './json';
 
 export { extractJsonObject };
@@ -58,7 +59,7 @@ export async function aiChat(params: AiChatParams): Promise<AiChatResult> {
 
   // 两条路：自己填了 key 就直连；否则发到共享代理（key 在服务器上）
   const url = route === 'proxy' ? proxyEndpoint(cfg.proxyUrl) : cfg.chatUrl;
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...appTokenHeaders() };
   if (route === 'direct') headers.Authorization = `Bearer ${cfg.apiKey}`;
 
   const controller = new AbortController();

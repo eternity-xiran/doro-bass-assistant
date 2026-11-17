@@ -12,6 +12,7 @@
  */
 import { storage, STORAGE_KEYS } from '../utils/storage';
 import { sanitizeProps, type TelemetryProps } from './telemetry-core';
+import { appTokenHeaders } from './app-token';
 
 export { sanitizeProps };
 export type { TelemetryProps };

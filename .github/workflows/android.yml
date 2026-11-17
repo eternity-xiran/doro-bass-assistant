@@ -44,6 +44,7 @@ jobs:
       EXPO_PUBLIC_AI_PROXY_URL: ${{ secrets.EXPO_PUBLIC_AI_PROXY_URL }}
       EXPO_PUBLIC_TELEMETRY_URL: ${{ secrets.EXPO_PUBLIC_TELEMETRY_URL }}
       EXPO_PUBLIC_ACTIVATION_URL: ${{ secrets.EXPO_PUBLIC_ACTIVATION_URL }}
+      EXPO_PUBLIC_APP_TOKEN: ${{ secrets.EXPO_PUBLIC_APP_TOKEN }}
 
     steps:
       - name: Checkout
@@ -138,7 +139,7 @@ jobs:
           echo "--- gradle.properties 关键项 ---"
           grep -E "reactNativeArchitectures|org.gradle.jvmargs|newArchEnabled" android/gradle.properties 2>/dev/null | sed 's/^/  /'
           echo "--- 环境变量是否传进来 ---"
-          for v in EXPO_PUBLIC_SUPABASE_URL EXPO_PUBLIC_AI_PROXY_URL EXPO_PUBLIC_TELEMETRY_URL EXPO_PUBLIC_ACTIVATION_URL; do
+          for v in EXPO_PUBLIC_SUPABASE_URL EXPO_PUBLIC_AI_PROXY_URL EXPO_PUBLIC_TELEMETRY_URL EXPO_PUBLIC_ACTIVATION_URL EXPO_PUBLIC_APP_TOKEN; do
             val="$(printenv "$v")"
             if [ -n "$val" ]; then echo "  $v = ${val:0:45}..."; else echo "  $v = (空)"; fi
           done

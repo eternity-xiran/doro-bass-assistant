@@ -23,6 +23,7 @@
  */
 import { storage, STORAGE_KEYS } from '../utils/storage';
 import { getDeviceId } from './telemetry';
+import { appTokenHeaders } from './app-token';
 import {
   formatCode,
   isCompleteCode,
@@ -98,7 +99,7 @@ export async function redeemCode(input: string): Promise<RedeemResult> {
   try {
     const res = await fetch(`${ENDPOINT.replace(/\/+$/, '')}/redeem`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...appTokenHeaders() },
       body: JSON.stringify({ type: 'redeem', code, device: getDeviceId() }),
       signal: controller.signal,
     });

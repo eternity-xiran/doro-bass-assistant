@@ -44,6 +44,34 @@ https://xxxxx.cn-hangzhou.fcapp.run
 
 **这个地址就是你的后端根路径。**
 
+## 三·五、调用凭证（APP_TOKEN）—— 防止别人绕过 App 刷你的额度
+
+`EXPO_PUBLIC_*` 会被内联进 JS bundle。**任何人拿到 APK 或抓一次包，就能读出函数地址**，
+然后绕过 App 直接调 `/ai`，烧的是你的模型额度。
+
+对策：函数上配一个 `APP_TOKEN`，请求必须带 `x-app-token` 头，否则 401。
+
+```bash
+# 生成一个
+node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"
+```
+
+两边配同一个值：
+
+| 位置 | 变量名 |
+|---|---|
+| 函数环境变量 | `APP_TOKEN` |
+| GitHub Secrets | `EXPO_PUBLIC_APP_TOKEN` |
+
+**不配 `APP_TOKEN` 就不校验**（兼容还没升级的部署）。
+
+### 轮换方法（泄露时用）
+
+改函数环境变量 → 保存 → 部署代码。所有带旧 token 的包**立刻失效**，
+然后重新构建带新 token 的 APK。
+
+> token 也在 APK 里，能被提取。它挡的是"顺手刷一下"的人，
+> 并且让"换一次就止血"成为可能。真要不可提取，只能把调用搬到自己的服务端。
 ## 四、验证
 
 ```powershell

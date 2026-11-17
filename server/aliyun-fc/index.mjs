@@ -14,12 +14,23 @@
  * 环境变量：AI_CHAT_URL / AI_API_KEY / AI_MODEL / TRACK_TOKEN（可选）
  */
 
-import { createHmac } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const AI_CHAT_URL = process.env.AI_CHAT_URL || '';
 const AI_API_KEY = process.env.AI_API_KEY || '';
 const AI_MODEL = process.env.AI_MODEL || 'qwen3-vl-plus';
 const TRACK_TOKEN = process.env.TRACK_TOKEN || '';
+/**
+ * App 调用凭证。
+ *
+ * 【为什么需要它】URL 本身不能当凭证。EXPO_PUBLIC_* 会被内联进 bundle，
+ * 任何人拿到 APK 或抓到包，就能绕过 App 直接刷这个地址 —— 刷的是你的模型额度。
+ *
+ * 配上之后：请求头必须带 `x-app-token`，否则 401。
+ * 旧包（没带 token 的）会立刻失效，这就是"止血"的手段。
+ * 不配则不校验（兼容还没升级的部署）。
+ */
+const APP_TOKEN = process.env.APP_TOKEN || '';
 
 /* ---------------- 激活码（一次性） ---------------- */
 
@@ -177,6 +188,24 @@ function normalize(reqEvent) {
       return raw;
     },
   };
+}
+
+/**
+ * 校验 App 凭证。
+ *
+ * 用 timingSafeEqual 而不是 === ：`===` 会在第一个不同字符处提前返回，
+ * 理论上可以通过响应时间差逐位试探。虽然这里不是高价值目标，
+ * 但正确写法只要两行，没有理由用错的。
+ */
+function appTokenOk(headers) {
+  if (!APP_TOKEN) return true;
+  const got = String((headers && (headers['x-app-token'] || headers['X-App-Token'])) || '');
+  if (got.length !== APP_TOKEN.length) return false;
+  try {
+    return timingSafeEqual(Buffer.from(got), Buffer.from(APP_TOKEN));
+  } catch {
+    return false;
+  }
 }
 
 function parseJson(text) {
@@ -463,8 +492,12 @@ export const handler = async (reqEvent, respOrContext) => {
   );
 
   let result;
-  // 埋点缺 event 说明 body 没解析出来：当场 400，别静默写成空数据
-  if (route === 'track' && !body.event) {
+  // 三个业务路由都要求 App 凭证；未知路由继续返回 404（不带凭证也不泄露存在性）
+  if ((route === 'track' || route === 'ai' || route === 'redeem') && !appTokenOk(req.headers)) {
+    console.log(JSON.stringify({ __topic__: 'auth', result: 'denied', route }));
+    result = reply(401, { error: '缺少或错误的 x-app-token' });
+  } else if (route === 'track' && !body.event) {
+    // 埋点缺 event 说明 body 没解析出来：当场 400，别静默写成空数据
     console.log(JSON.stringify({ __topic__: 'bad-body', rawLen: String(rawBody || '').length }));
     result = reply(400, { error: '请求体解析失败或缺少 event 字段' });
   } else if (route === 'track') result = handleTrack(body, req.headers);
