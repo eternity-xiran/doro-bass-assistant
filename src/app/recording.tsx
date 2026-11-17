@@ -34,6 +34,9 @@ import type { UploadStage } from '../services/recording/upload';
 import { buildLocalAudioReport } from '../services/recording/local-report';
 import { track } from '../services/telemetry';
 import { putLocalReport } from '../services/recording/local-report-store';
+import { checkFraming } from '../services/recording/framing-check';
+import { syntheticFraming } from '../services/recording/framing-core';
+import type { FramingResult } from '../services/recording/framing-core';
 import { trackRecordingMedia } from '../services/account-files';
 import { ALL_LESSONS } from '../constants/course-data';
 import { MAX_RECORDING_MS } from '../types/session';
@@ -77,6 +80,11 @@ function newSessionId(): string {
 
 export default function RecordingScreen() {
   const cameraRef = useRef<CameraView | null>(null);
+  /** 取景自检：录制前拍一张，提前发现「手太小 / 少一只手 / 太暗」 */
+  const [framing, setFraming] = useState<{ checking: boolean; result: FramingResult | null }>({
+    checking: false,
+    result: null,
+  });
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [micGranted, setMicGranted] = useState<boolean | null>(null);
   const [hint, setHint] = useState<string | null>(null);
@@ -319,6 +327,31 @@ export default function RecordingScreen() {
     void runPipeline(rec.result);
   }, [rec.phase, rec.result, runPipeline]);
 
+  /**
+   * 拍一张做取景自检。任何失败都不拦路——宁可漏拦，不能挡住用户录。
+   */
+  const runFramingCheck = useCallback(async () => {
+    if (framing.checking) return;
+    const cam = cameraRef.current;
+    if (!cam) {
+      Alert.alert('相机还没准备好', '等预览出现后再点一次');
+      return;
+    }
+    setFraming({ checking: true, result: null });
+    try {
+      // quality 0.5：只是给模型看机位，不需要原图画质，小图也快
+      const shot = await cam.takePictureAsync({ quality: 0.5, base64: true });
+      const result = await checkFraming(shot?.base64 ?? '');
+      setFraming({ checking: false, result });
+    } catch (e) {
+      console.warn('[recording] 取景检查失败', e);
+      setFraming({
+        checking: false,
+        result: syntheticFraming('error', e instanceof Error ? e.message : String(e)),
+      });
+    }
+  }, [framing.checking]);
+
   const onStart = useCallback(async () => {
     setHint(null);
     if (!cameraPermission?.granted) {
@@ -459,6 +492,29 @@ export default function RecordingScreen() {
 
         {rec.phase === 'idle' ? (
           <>
+              <Card style={styles.tipCard}>
+                <Text style={styles.tipTitle}>第一步：先看一眼机位</Text>
+                <Text style={styles.tipText}>
+                  手机横放或斜靠，放在你右前方约 1 米（一张桌子宽），让左手按弦、右手拨弦都在画面里。{'\n'}
+                  点下面的按钮拍一张，确认手没出画、也没小到看不清。不检查也能直接录。
+                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm }}>
+                  <Button
+                    small
+                    variant="secondary"
+                    label={framing.checking ? '检查中…' : '检查机位'}
+                    onPress={() => void runFramingCheck()}
+                  />
+                  {framing.result && framing.result.verdict === 'ok' ? <Tag label="机位可以" tone="lime" /> : null}
+                  {framing.result && (framing.result.verdict === 'no_hands' || framing.result.verdict === 'too_far' || framing.result.verdict === 'unclear') ? (
+                    <Tag label="建议调整" tone="amber" />
+                  ) : null}
+                </View>
+                {framing.result ? (
+                  <Text style={styles.tipText}>{framing.result.hint}</Text>
+                ) : null}
+              </Card>
+
             <Card style={styles.tipCard}>
               <Text style={styles.tipTitle}>这次练什么</Text>
               <Text style={styles.tipText}>
@@ -501,7 +557,7 @@ export default function RecordingScreen() {
             <Card style={styles.tipCard}>
               <Text style={styles.tipTitle}>录制前</Text>
               <Text style={styles.tipText}>
-                1. 手机横放或斜靠，让左手按弦、右手拨弦都在画面里；{'\n'}
+                1. 手机横放或斜靠放在右前方约 1 米（一张桌子宽），让左手按弦、右手拨弦都在画面里；
                 2. 倒计时 3 秒后同时开始静音录像与录音；{'\n'}
                 3. 录完自动抽帧看动作，不用你再点上传。
               </Text>
