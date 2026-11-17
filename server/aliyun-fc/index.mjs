@@ -217,6 +217,36 @@ function handleTrack(body, headers) {
 }
 
 /**
+ * 取一份可用凭证。
+ *
+ * 优先级：
+ *   1. **函数角色**给的临时凭证（context.credentials）—— 推荐
+ *      阿里云 FC 会给函数注入 AssumeRole 的临时密钥（36 小时有效），
+ *      代码里不需要任何长期 AK，泄露面从"永久"降到"这一次调用"。
+ *   2. 环境变量里的长期 AK —— 兜底，兼容还没配角色的情况。
+ *
+ * 两种凭证只有一点差别：STS 多一个 securityToken，
+ * 而且它**要参与签名**（OSS 文档：以 x-oss-security-token 的形式加入签名字符串）。
+ */
+function resolveCreds(context) {
+  const c = context && context.credentials;
+  if (c && c.accessKeyId && c.accessKeySecret) {
+    return {
+      accessKeyId: c.accessKeyId,
+      accessKeySecret: c.accessKeySecret,
+      securityToken: c.securityToken || '',
+      fromRole: true,
+    };
+  }
+  return {
+    accessKeyId: OSS_KEY_ID,
+    accessKeySecret: OSS_KEY_SECRET,
+    securityToken: '',
+    fromRole: false,
+  };
+}
+
+/**
  * 调 OSS（不装 SDK，手写 V1 签名）。
  *
  * 为什么不用 SDK：阿里云函数计算的在线编辑器装不了依赖，
@@ -238,15 +268,35 @@ function ossSign(method, key, { contentType = '', date, ossHeaders = {}, content
   return createHmac('sha1', secret).update(stringToSign).digest('base64');
 }
 
-async function ossRequest(method, key, { body = '', contentType = '', ossHeaders = {} } = {}) {
+async function ossRequest(method, key, { body = '', contentType = '', ossHeaders = {}, creds = null } = {}) {
+  const use = creds || {
+    accessKeyId: OSS_KEY_ID,
+    accessKeySecret: OSS_KEY_SECRET,
+    securityToken: '',
+    fromRole: false,
+  };
+
+  // STS 的 securityToken 必须以 x-oss-security-token 参与签名（官方要求）
+  const signedHeaders = { ...ossHeaders };
+  if (use.securityToken) signedHeaders['x-oss-security-token'] = use.securityToken;
+  // forbid-overwrite 是 OSS 的控制头，值为字符串 'true'
+  if (signedHeaders['x-oss-forbid-overwrite'] === true) signedHeaders['x-oss-forbid-overwrite'] = 'true';
+
   const date = new Date().toUTCString();
-  const signature = ossSign(method, key, { contentType, date, ossHeaders });
+  const signature = ossSign(method, key, {
+    contentType,
+    date,
+    ossHeaders: signedHeaders,
+    secret: use.accessKeySecret,
+  });
+
   const headers = {
     Date: date,
-    Authorization: `OSS ${OSS_KEY_ID}:${signature}`,
-    ...ossHeaders,
+    Authorization: `OSS ${use.accessKeyId}:${signature}`,
+    ...signedHeaders,
   };
   if (contentType) headers['Content-Type'] = contentType;
+
   const url = `https://${OSS_BUCKET}.${OSS_REGION}.aliyuncs.com/${key}`;
   const res = await fetch(url, {
     method,
@@ -268,14 +318,15 @@ async function ossRequest(method, key, { body = '', contentType = '', ossHeaders
  *   同一个码 + 同一个设备 id 再来一次，允许通过（否则用户重装就永久锁死）。
  *   设备变了就拒绝 —— 那才是"别人用过了"。
  */
-async function handleRedeem(body) {
+async function handleRedeem(body, creds) {
   const code = String(body.code || '').replace(/\D/g, '');
   if (code.length !== 16) return reply(400, { ok: false, reason: 'format' });
 
   const device = String(body.device || '').replace(/[^\w-]/g, '').slice(0, 40);
   if (!device) return reply(400, { ok: false, reason: 'device' });
 
-  if (!OSS_BUCKET || !OSS_KEY_ID || !OSS_KEY_SECRET) {
+  const canUseEnvKey = Boolean(OSS_KEY_ID && OSS_KEY_SECRET);
+  if (!OSS_BUCKET || (!creds?.fromRole && !canUseEnvKey)) {
     return reply(503, { ok: false, reason: 'not_configured' });
   }
   if (ACTIVATION_CODES.length > 0 && !ACTIVATION_CODES.includes(code)) {
@@ -291,6 +342,7 @@ async function handleRedeem(body) {
       body: record,
       contentType: 'application/json',
       ossHeaders: { 'x-oss-forbid-overwrite': 'true' },
+      creds,
     });
 
     if (put.status === 200) {
@@ -299,7 +351,7 @@ async function handleRedeem(body) {
     }
 
     if (put.status === 409) {
-      const got = await ossRequest('GET', key, {});
+      const got = await ossRequest('GET', key, { creds });
       let owner = '';
       try {
         owner = JSON.parse(got.body || '{}').device || '';
@@ -405,7 +457,7 @@ export const handler = async (reqEvent, respOrContext) => {
     result = reply(400, { error: '请求体解析失败或缺少 event 字段' });
   } else if (route === 'track') result = handleTrack(body, req.headers);
   else if (route === 'ai') result = await handleAi(body);
-  else if (route === 'redeem') result = await handleRedeem(body);
+  else if (route === 'redeem') result = await handleRedeem(body, resolveCreds(respOrContext));
   else
     result = reply(404, {
       error: '未知路由：请在请求体里加 type:"track" 或 type:"ai"',
