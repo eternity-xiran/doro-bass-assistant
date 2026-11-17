@@ -108,11 +108,15 @@ export function judgeFraming(raw: RawFraming): FramingResult {
 }
 
 /** 不需要模型的几种情况，直接给结论 */
-export function syntheticFraming(verdict: Extract<FramingVerdict, 'no_ai' | 'error'>, detail?: string): FramingResult {
+export function syntheticFraming(
+  verdict: Extract<FramingVerdict, 'no_ai' | 'error'>,
+  detail?: string,
+  hintOverride?: string,
+): FramingResult {
   if (verdict === 'no_ai') {
     return {
       verdict,
-      hint: '没有配置 AI，跳过取景检查。自己确认一下两只手都在画面里就行。',
+      hint: hintOverride ?? '没有配置 AI，跳过取景检查。自己确认一下两只手都在画面里就行。',
       detail,
       bothHands: true,
       handSize: 'unknown',
@@ -121,7 +125,7 @@ export function syntheticFraming(verdict: Extract<FramingVerdict, 'no_ai' | 'err
   }
   return {
     verdict,
-    hint: '取景检查失败（网络或模型问题），可以继续录制；建议自己看一眼两只手在不在画面里。',
+    hint: hintOverride ?? '取景检查没做成（网络或模型问题），可以继续录制；建议自己看一眼两只手在不在画面里。',
     detail,
     bothHands: true,
     handSize: 'unknown',

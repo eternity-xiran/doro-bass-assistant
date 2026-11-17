@@ -41,7 +41,10 @@ export const FRAMING_SYSTEM_PROMPT = `你在帮一位贝斯学习者确认录像
 /** 拍到的照片 → 结论。永远不抛异常。 */
 export async function checkFraming(base64Jpeg: string): Promise<FramingResult> {
   if (!hasAi()) return syntheticFraming('no_ai');
-  if (!base64Jpeg) return syntheticFraming('error', '没有拍到画面');
+  if (!base64Jpeg) {
+    // 相机还没出画面（首帧、被遮挡）时拍照会拿到空 base64
+    return syntheticFraming('error', '没有拍到画面', '没拿到画面，等预览出来后点一次「检查机位」。');
+  }
 
   try {
     const reply = await aiChat({
@@ -54,14 +57,26 @@ export async function checkFraming(base64Jpeg: string): Promise<FramingResult> {
     if (!reply.ok) {
       // 不把技术错误甩给用户，界面只需要知道"没检查成，可以继续"
       console.warn('[framing] 模型调用失败', reply.kind, reply.error);
-      return syntheticFraming('error', reply.error);
+      const reason =
+        reply.kind === 'no_key'
+          ? '这台手机没有配 AI，跳过取景检查。'
+          : reply.kind === 'network' || reply.kind === 'timeout'
+            ? '连不上 AI（网络超时），可以继续录制。'
+            : 'AI 返回错误，可以继续录制。';
+      return syntheticFraming('error', reply.error, reason);
     }
 
     const parsed = extractJsonObject(reply.text);
     const raw = parseRawFraming(parsed);
     if (!raw) {
+      // 模型偶尔会把 JSON 写成一段话。这里不假装成功，也不吓用户——
+      // 明确说"没看出机位"，并让他自己确认一下。
       console.warn('[framing] 模型回复解析不出结论', reply.text.slice(0, 120));
-      return syntheticFraming('error', '模型回复无法解析');
+      return syntheticFraming(
+        'error',
+        '模型回复无法解析',
+        '没看出机位（模型回复不完整），可以继续录制；建议自己确认两只手都在画面里。',
+      );
     }
     return judgeFraming(raw);
   } catch (e) {

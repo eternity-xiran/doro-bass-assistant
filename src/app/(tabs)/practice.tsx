@@ -6,6 +6,7 @@ import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
+  useAudioPlayer,
   useAudioRecorder,
   useAudioRecorderState,
 } from 'expo-audio';
@@ -26,6 +27,7 @@ import { clearDraft, loadDraft, saveDraft } from '../../services/practice-draft'
 import { getCurrentUserId, syncPendingQuietly } from '../../services/cloud';
 import { computeOverall } from '../../services/rhythm-score';
 import { track } from '../../services/telemetry';
+import { ensureMetronomeTrack } from '../../services/recording/metronome-file';
 import { palette, radius, spacing, typography } from '../../constants/theme';
 import type { PracticeDraft, PracticeSessionRecord } from '../../types/bass';
 
@@ -38,6 +40,8 @@ export default function PracticeScreen() {
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY });
   const recorderState = useAudioRecorderState(recorder);
   const tracker = usePitchTracker();
+
+
   const trackerRef = useRef(tracker);
   trackerRef.current = tracker;
 
@@ -48,8 +52,38 @@ export default function PracticeScreen() {
   runningRef.current = !!snap?.running;
   const livePoints = useLiveSamples(getLivePoints, !!snap?.running && !!snap?.pitchListening);
   const [bpm, setBpm] = useState(lesson?.bpmRange[0] ?? settings.defaultBpm);
+
+  /**
+   * 节拍器音轨。
+   *
+   * 之前练习页只有触感（Haptics）没有声音，用户反馈「只有震动」。
+   * 现在按当前 BPM 预生成一小节的咔哒声循环播放，和实时练习页用的是同一套
+   * 合成逻辑（metronome-file），不依赖任何音频资源文件。
+   */
+  const [metronomeUri, setMetronomeUri] = useState<string | null>(null);
+  const metronome = useAudioPlayer(metronomeUri ? { uri: metronomeUri } : undefined);
+
+  useEffect(() => {
+    let cancelled = false;
+    void ensureMetronomeTrack(bpm)
+      .then((uri) => {
+        if (!cancelled) setMetronomeUri(uri);
+      })
+      .catch((e: unknown) => console.warn('[practice] 节拍器音轨生成失败', e));
+    return () => {
+      cancelled = true;
+    };
+  }, [bpm]);
+
+  useEffect(() => {
+    if (!metronome) return;
+    metronome.loop = true;
+    metronome.volume = 1;
+  }, [metronome]);
   const [starting, setStarting] = useState(false);
   const [micReady, setMicReady] = useState(false);
+  /** 麦克风不可用的具体原因：之前是静默降级，用户只看到「不可用」不知道为什么 */
+  const [micIssue, setMicIssue] = useState<'permission' | 'start_failed' | null>(null);
   /** 预备拍剩余拍数；null = 不在预备拍阶段 */
   const [countIn, setCountIn] = useState<number | null>(null);
   /** 跟拍键开关：默认开启（麦克风没开时它是唯一能记节奏的手段） */
@@ -70,6 +104,7 @@ export default function PracticeScreen() {
 
   useEffect(() => {
     return () => {
+      metronome?.pause();
       controllerRef.current?.dispose();
       controllerRef.current = null;
       Speech.stop();
@@ -82,6 +117,7 @@ export default function PracticeScreen() {
       const status = await requestRecordingPermissionsAsync();
       await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true });
       setMicReady(status.granted);
+      setMicIssue(status.granted ? null : 'permission');
     } catch (e) {
       console.warn('[practice] 麦克风准备失败，将退回跟拍估算', e);
     }
@@ -95,17 +131,20 @@ export default function PracticeScreen() {
       await ensureMic();
 
       /*
-       * 8 拍预备拍。
+       4 拍预备拍（正好一小节 4/4）。
        *
        * 【为什么要有】新手最常犯的错是"还没数清就下手"。
        * 直接开始计时会导致前两拍全是 missed，分数被冤枉地拉低。
-       * 给 8 拍（两小节 4/4）让手先跟上速度，再正式计时。
+       * 给 4 拍让手先跟上速度，再正式计时。
        *
-       * 用触感（Haptics）而不是音频：引擎自身的节拍也是触感 + 视觉，
+       * 声音 + 触感双通道：音频咔哒声给节奏，第 1 拍重一点触感提示「就是现在」。
        * 这里保持一致，避免两套节拍声打架。第 1 拍重一点，提示"就是现在"。
        */
       const beatMs = 60000 / bpm;
-      for (let i = 8; i >= 1; i -= 1) {
+      // 4 拍预备拍（用户反馈 8 拍太长；4 拍正好一小节 4/4）
+      void metronome?.seekTo(0);
+      metronome?.play();
+      for (let i = 4; i >= 1; i -= 1) {
         setCountIn(i);
         void Haptics.impactAsync(
           i === 1 ? Haptics.ImpactFeedbackStyle.Heavy : Haptics.ImpactFeedbackStyle.Light,
@@ -122,6 +161,7 @@ export default function PracticeScreen() {
         const ok = await trackerRef.current.start();
         // 麦克风起不来会退回跟拍口径，准确率会掉——这条能解释「分数为什么低」
         if (!ok) track('error', { where: 'mic', code: 'start_failed' });
+        if (!ok) setMicIssue('start_failed');
         ctrl.markPitchListening(ok);
         trackerRef.current.reset();
       }
@@ -166,6 +206,7 @@ export default function PracticeScreen() {
   const finish = useCallback(async () => {
     if (!lesson || finishing) return;
     setFinishing(true);
+    metronome?.pause();
     try {
       const ctrl = controllerRef.current;
       const result = ctrl?.stop();
@@ -336,6 +377,20 @@ export default function PracticeScreen() {
         ) : null}
 
         {/* 顶栏：本次练什么 + 现在在听什么。练习过程不开相机 */}
+        {/* 麦克风不可用要说明白：是权限被拒，还是被别的应用占着 */}
+        {micIssue ? (
+          <Card style={{ borderColor: 'rgba(240,168,49,0.32)' }}>
+            <Text style={{ color: palette.amber, fontWeight: '700', marginBottom: 4 }}>
+              {micIssue === 'permission' ? '麦克风权限被拒绝' : '麦克风启动失败'}
+            </Text>
+            <Text style={{ color: palette.textDim, fontSize: 12, lineHeight: 17 }}>
+              {micIssue === 'permission'
+                ? '这次不判音准，只用节拍和跟拍键。想听音，去手机设置里给本应用开录音权限。'
+                : '麦克风可能被其他应用占着（通话、录音、语音输入）。关掉它们，退出本页再进来。'}
+            </Text>
+          </Card>
+        ) : null}
+
         <View style={styles.hero}>
           <View style={styles.heroTags}>
             <Tag label={lesson.title} tone="amber" />

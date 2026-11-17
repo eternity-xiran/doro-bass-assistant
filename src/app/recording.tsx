@@ -80,6 +80,8 @@ function newSessionId(): string {
 
 export default function RecordingScreen() {
   const cameraRef = useRef<CameraView | null>(null);
+  /** 前后摄像头切换：对着人练用前置更自然，拍手型用后置更清楚 */
+  const [facing, setFacing] = useState<'back' | 'front'>('back');
   /** 取景自检：录制前拍一张，提前发现「手太小 / 少一只手 / 太暗」 */
   const [framing, setFraming] = useState<{ checking: boolean; result: FramingResult | null }>({
     checking: false,
@@ -355,7 +357,7 @@ export default function RecordingScreen() {
     setFraming({ checking: true, result: null });
     try {
       // quality 0.5：只是给模型看机位，不需要原图画质，小图也快
-      const shot = await cam.takePictureAsync({ quality: 0.5, base64: true });
+      const shot = await cam.takePictureAsync({ quality: 0.4, base64: true });
       const result = await checkFraming(shot?.base64 ?? '');
       setFraming({ checking: false, result });
     } catch (e) {
@@ -508,7 +510,7 @@ export default function RecordingScreen() {
             style={styles.camera}
             mode="video"
             mute
-            facing="back"
+            facing={facing}
             // 钉住录像规格：原生默认是 1080p，3 分钟能到 200MB+，
             // 上传时整段读进 JS 内存会直接 OOM。720p / 2Mbps 下 3 分钟约 45MB。
             videoQuality="720p"
@@ -529,6 +531,16 @@ export default function RecordingScreen() {
               );
             }}
           />
+              {/* 前后摄像头切换：录像时对着人练用前置，拍手型用后置 */}
+              <Pressable
+                onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))}
+                disabled={rec.phase === 'recording' || rec.phase === 'countdown'}
+                style={[styles.flipBtn, (rec.phase === 'recording' || rec.phase === 'countdown') && styles.flipBtnOff]}
+              >
+                <Text style={styles.flipText}>
+                  {facing === 'back' ? '切换到前置' : '切换到后置'}
+                </Text>
+              </Pressable>
             {/*
               取景引导框。
               现在只有"录完才知道手太小/出框"，一次 3 分钟白录；
@@ -792,6 +804,17 @@ export default function RecordingScreen() {
 }
 
 const styles = StyleSheet.create({
+  flipBtn: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
+  flipBtnOff: { opacity: 0.4 },
+  flipText: { ...typography.caption, color: palette.text, fontSize: 12 },
   page: { padding: spacing.md, gap: spacing.md },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingTop: spacing.sm },
   backBtn: { paddingVertical: 6, paddingRight: 4 },
