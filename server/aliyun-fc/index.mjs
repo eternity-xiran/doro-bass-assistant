@@ -237,8 +237,30 @@ function handleTrack(body, headers) {
     props: {},
   };
   if (body.props && typeof body.props === 'object') {
+    /*
+     * props 允许数字和**短字符串**。
+     *
+     * 之前这里只收数字，结果 `track('error', { where: 'mic', code: 'start_failed' })`
+     * 这类诊断埋点在服务端被整条丢掉 —— 只剩事件名，不知道是哪个环节出的问题。
+     * 现在放行短字符串，但仍在服务端做一次独立过滤：
+     *   - 只留可见字符（去掉换行/控制符），避免有人往里塞整段文本
+     *   - 长度上限 40，字段数上限 8
+     * 客户端本来就会过滤，这里是"不信任客户端"的第二道。
+     */
+    let count = 0;
     for (const [k, v] of Object.entries(body.props)) {
-      if (typeof v === 'number' && Number.isFinite(v)) safe.props[String(k).slice(0, 30)] = v;
+      if (count >= 8) break;
+      const key = String(k).slice(0, 30);
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        safe.props[key] = v;
+        count += 1;
+      } else if (typeof v === 'string') {
+        const cleaned = v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40);
+        if (cleaned) {
+          safe.props[key] = cleaned;
+          count += 1;
+        }
+      }
     }
   }
   console.log(JSON.stringify(safe));
