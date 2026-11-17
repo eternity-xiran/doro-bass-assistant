@@ -7,6 +7,7 @@ name: Build Android APK
 # 可配的 Repository Secret（都不配也能出包，只是相应功能关闭）：
 #   EXPO_PUBLIC_AI_PROXY_URL   —— 共享 AI 服务地址（阿里云函数 /ai），配了用户免填 key
 #   EXPO_PUBLIC_TELEMETRY_URL  —— 埋点地址（同一函数的 /track），配了才会上报
+#   EXPO_PUBLIC_ACTIVATION_URL —— 激活闸门总开关：配了才要求输 16 位身份码，不配直接进
 #
 # 改 server/、supabase/functions/、migrations/、tests/、docs/ 都不会触发构建（那些不进 APK）。
 on:
@@ -42,6 +43,7 @@ jobs:
       EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
       EXPO_PUBLIC_AI_PROXY_URL: ${{ secrets.EXPO_PUBLIC_AI_PROXY_URL }}
       EXPO_PUBLIC_TELEMETRY_URL: ${{ secrets.EXPO_PUBLIC_TELEMETRY_URL }}
+      EXPO_PUBLIC_ACTIVATION_URL: ${{ secrets.EXPO_PUBLIC_ACTIVATION_URL }}
 
     steps:
       - name: Checkout
@@ -136,7 +138,7 @@ jobs:
           echo "--- gradle.properties 关键项 ---"
           grep -E "reactNativeArchitectures|org.gradle.jvmargs|newArchEnabled" android/gradle.properties 2>/dev/null | sed 's/^/  /'
           echo "--- 环境变量是否传进来 ---"
-          for v in EXPO_PUBLIC_SUPABASE_URL EXPO_PUBLIC_AI_PROXY_URL EXPO_PUBLIC_TELEMETRY_URL; do
+          for v in EXPO_PUBLIC_SUPABASE_URL EXPO_PUBLIC_AI_PROXY_URL EXPO_PUBLIC_TELEMETRY_URL EXPO_PUBLIC_ACTIVATION_URL; do
             val="$(printenv "$v")"
             if [ -n "$val" ]; then echo "  $v = ${val:0:45}..."; else echo "  $v = (空)"; fi
           done

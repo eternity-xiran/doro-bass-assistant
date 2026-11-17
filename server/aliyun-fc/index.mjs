@@ -367,10 +367,22 @@ async function handleRedeem(body, creds) {
     }
 
     console.warn('[redeem] oss', put.status, put.body.slice(0, 200));
-    return reply(502, { ok: false, reason: 'upstream' });
+    // 把 OSS 的原始报错带回响应：配权限/桶名/签名时，只有它能指出问题在哪
+    return reply(502, {
+      ok: false,
+      reason: 'upstream',
+      // 排查用：告诉调用方这次用的是角色凭证还是环境变量 AK
+      credSource: creds && creds.fromRole ? 'role' : 'env',
+      ossStatus: put.status,
+      oss: String(put.body || '').slice(0, 400),
+    });
   } catch (e) {
     console.error('[redeem] failed', e && e.message);
-    return reply(502, { ok: false, reason: 'upstream' });
+    return reply(502, {
+      ok: false,
+      reason: 'upstream',
+      error: String((e && e.message) || e).slice(0, 300),
+    });
   }
 }
 
