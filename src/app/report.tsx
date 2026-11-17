@@ -7,7 +7,7 @@ import { Icon } from '../components/icons';
 import { MiniScore, ScoreRing } from '../components/ScoreRing';
 import { ProgressCompare } from '../components/ProgressCompare';
 import TabStrip from '../components/TabStrip';
-import { ALL_LESSONS, MASTER_THRESHOLD, findLesson } from '../constants/course-data';
+import { ALL_LESSONS, findLesson } from '../constants/course-data';
 import { countBad, marksFromNoteResults } from '../services/report-marks';
 import { getPreviousSession, getSession, updateSessionAdvice } from '../services/local-store';
 import { requestPostureReview } from '../services/cloud';
@@ -180,8 +180,12 @@ export default function ReportScreen() {
     ? ALL_LESSONS.findIndex((l) => l.id === record.lessonId)
     : -1;
   const nextLesson = lessonIndex >= 0 ? (ALL_LESSONS[lessonIndex + 1] ?? null) : null;
-  /** 达到掌握线才建议跳下一课；没测到总分时按"没通过"处理，宁可多练一遍 */
-  const passed = (record?.overallScore ?? 0) >= MASTER_THRESHOLD;
+  /*
+   * 不按分数卡「能不能进入下一课」。
+   * 理由：总分是"这一次"的采样（还可能没测到），拿它当"你够不够格"的依据太强；
+   * 而且 AI 判定本身有误差，用它阻止用户前进只会让人困惑。
+   * 现在两个选项并列摆出来，由用户自己决定——App 只负责把下一课指出来。
+   */
 
   return (
     <SafeView edges={['top', 'bottom']} style={{ flex: 1 }}>
@@ -451,11 +455,11 @@ export default function ReportScreen() {
         {/* 操作 */}
         <View style={styles.actions}>
           {/*
-            主按钮跟着成绩走：
-              ≥ 掌握线 且 有下一课 → 进入下一课（课程是线性的，用户不用自己翻）
-              否则 → 同课再来一次（稳一遍比跳课更有用）
+            不按分数卡「能不能进入下一课」：总分只代表这一次的采样（还可能没测到），
+            拿它当"够不够格"的依据太强；AI 判定本身有误差，用它阻止用户前进只会让人困惑。
+            两个选项并列摆出来，由用户自己决定。
           */}
-          {passed && nextLesson ? (
+          {nextLesson ? (
             <Button
               label={`进入下一课：${nextLesson.title}`}
               icon={<Icon name="play" size={18} color="#17130A" />}
@@ -463,13 +467,13 @@ export default function ReportScreen() {
                 router.replace({ pathname: '/practice', params: { lessonId: nextLesson.id } })
               }
             />
-          ) : (
-            <Button
-              label="再练一遍"
-              icon={<Icon name="refresh" size={18} color="#17130A" />}
-              onPress={() => router.replace({ pathname: '/practice', params: { lessonId: record.lessonId ?? '' } })}
-            />
-          )}
+          ) : null}
+          <Button
+            label={nextLesson ? '再练一遍这节' : '再练一遍'}
+            variant={nextLesson ? 'secondary' : 'primary'}
+            icon={<Icon name="refresh" size={18} color={nextLesson ? palette.text : '#17130A'} />}
+            onPress={() => router.replace({ pathname: '/practice', params: { lessonId: record.lessonId ?? '' } })}
+          />
 
           {/* 练习里看不到手型；要看姿势必须去录像复盘，所以这里给一个直达入口 */}
           <Button
