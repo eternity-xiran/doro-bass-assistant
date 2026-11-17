@@ -31,6 +31,7 @@ const suites = [
   ['lesson-gen', 'lesson-gen.test.js'],
   ['tab-layout', 'tab-layout.test.js'],
   ['report-marks', 'report-marks.test.js'],
+  ['posture-evidence', 'posture-evidence.test.js'],
 ];
 
 let failed = 0;

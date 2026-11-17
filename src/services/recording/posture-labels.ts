@@ -154,6 +154,8 @@ export function buildPostureEvents(frames: PostureFrame[], durationMs: number): 
       part: observation.part,
       label: observation.label,
       confidence: Math.round(confidence * 100) / 100,
+      // 记下这个结论建立在几帧上，报告页要如实写出来
+      frameCount: runFrames.length,
       unclear: observation.label === 'frame_unclear',
       thumbnailUrl: representative.thumbnailUrl,
       kind: observation.kind,
@@ -207,6 +209,22 @@ export const POSTURE_PART_TEXT: Record<PosturePart, string> = {
 
 export function describePostureEvent(event: PostureEvent): string {
   return POSTURE_LABEL_TEXT[event.label] ?? '这一处可以再调整一下';
+}
+
+/**
+ * 「这条结论是怎么来的」——报告页必须写清楚，否则用户会把它当成精确测量。
+ *
+ * 措辞守两条：
+ *   1. 说清是几帧连续观察（单帧最弱，别拿它当定论）
+ *   2. 说清置信度是模型自评，不是概率意义上的准确率
+ * 不写「角度 15 度」这类数字：我们拿不到几何量，写了就是编。
+ */
+export function describePostureEvidence(event: PostureEvent): string {
+  const pct = Math.round((event.confidence ?? 0) * 100);
+  const frames = event.frameCount ?? 0;
+  if (frames >= 2) return `连续 ${frames} 帧都这么看 · 模型自评置信度 ${pct}%`;
+  if (frames === 1) return `只看了一帧 · 模型自评置信度 ${pct}%（参考价值有限）`;
+  return `模型自评置信度 ${pct}%`;
 }
 
 function clamp01(value: number): number {

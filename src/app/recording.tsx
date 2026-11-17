@@ -529,6 +529,26 @@ export default function RecordingScreen() {
               );
             }}
           />
+            {/*
+              取景引导框。
+              现在只有"录完才知道手太小/出框"，一次 3 分钟白录；
+              给一个固定区域，"手机放多远"就从靠猜变成照着框对。
+
+              它**不是测量、也不做判定** —— 只是参考区域。
+              手有没有出框、图清不清楚，仍由录制前的取景自检去问模型；
+              这里的作用是让那一步的通过率变高。
+            */}
+            <View pointerEvents="none" style={styles.guideLayer}>
+              <View style={styles.guideFrame}>
+                <View style={[styles.guideCorner, styles.cornerTL]} />
+                <View style={[styles.guideCorner, styles.cornerTR]} />
+                <View style={[styles.guideCorner, styles.cornerBL]} />
+                <View style={[styles.guideCorner, styles.cornerBR]} />
+                {/* 中线：琴颈大致对准它，画面左右就比较对称 */}
+                <View style={styles.guideCenterLine} />
+              </View>
+              <Text style={styles.guideHint}>把双手和琴颈放进框内</Text>
+            </View>
             {rec.phase === 'countdown' ? (
               <View style={styles.overlay}>
                 <Text style={styles.countdown}>{rec.countdown > 0 ? rec.countdown : '开始'}</Text>
@@ -790,6 +810,52 @@ const styles = StyleSheet.create({
     backgroundColor: '#000',
   },
   camera: { flex: 1 },
+  /* ---- 取景引导框（纯视觉参考，不做判定）---- */
+  guideLayer: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guideFrame: {
+    width: '78%',
+    height: '62%',
+    borderWidth: 1,
+    borderColor: 'rgba(244,239,230,0.28)',
+    borderStyle: 'dashed',
+    borderRadius: 12,
+  },
+  guideCorner: {
+    position: 'absolute',
+    width: 18,
+    height: 18,
+    borderColor: palette.amber,
+  },
+  cornerTL: { top: -2, left: -2, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: 10 },
+  cornerTR: { top: -2, right: -2, borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: 10 },
+  cornerBL: { bottom: -2, left: -2, borderBottomWidth: 3, borderLeftWidth: 3, borderBottomLeftRadius: 10 },
+  cornerBR: { bottom: -2, right: -2, borderBottomWidth: 3, borderRightWidth: 3, borderBottomRightRadius: 10 },
+  guideCenterLine: {
+    position: 'absolute',
+    left: '50%',
+    top: 0,
+    bottom: 0,
+    width: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(244,239,230,0.18)',
+  },
+  guideHint: {
+    marginTop: 10,
+    fontSize: 12,
+    color: 'rgba(244,239,230,0.75)',
+    backgroundColor: 'rgba(11,10,8,0.45)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 10,
+    overflow: 'hidden',
+  },
   overlay: {
     position: 'absolute',
     top: 0,

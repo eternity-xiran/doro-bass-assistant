@@ -24,7 +24,7 @@ import type { VideoStageHandle } from '../components/recording/VideoStage';
 import { buildMockReport } from '../services/recording/mock-report';
 import { buildEmptyReport } from '../services/recording/empty-report';
 import { getLocalReport } from '../services/recording/local-report-store';
-import { POSTURE_LABEL_TEXT, POSTURE_PART_TEXT, isFrameIssue } from '../services/recording/posture-labels';
+import { POSTURE_LABEL_TEXT, POSTURE_PART_TEXT, describePostureEvidence, isFrameIssue } from '../services/recording/posture-labels';
 import { advanceDrillLoop, startDrillLoop } from '../services/recording/timeline';
 import type { DrillLoop } from '../services/recording/timeline';
 import { getRecordingJob, loadRecordingReport } from '../services/recording/job';
@@ -710,9 +710,10 @@ export default function RecordingReportScreen() {
                 kind="posture"
                 kindLabel={part}
                 timeLabel={fmtClock(event.startMs)}
-                title={POSTURE_LABEL_TEXT[event.label] ?? '这一处可以再调整一下'}
-                detail={`观察部位：${part}${related}${isFrameIssue(event) ? ' · 这一处是画面本身的问题，不是你的动作' : ''}`}
+                title={`AI 观察：${POSTURE_LABEL_TEXT[event.label] ?? '这一处可以再调整一下'}`}
+                detail={`${describePostureEvidence(event)} · 观察部位：${part}${related}${isFrameIssue(event) ? ' · 这一处是画面本身的问题，不是你的动作' : ''}`}
                 confidence={event.confidence}
+                confidenceLabel="模型自评"
                 unclear={event.unclear}
                 unclearReason={event.unclearReason}
                 thumbnailUrl={event.thumbnailUrl}

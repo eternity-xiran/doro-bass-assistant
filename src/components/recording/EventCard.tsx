@@ -17,6 +17,8 @@ export type EventCardProps = {
   title: string;
   detail: string;
   confidence: number;
+  /** 置信度标签默认「置信度」；姿势事件用「模型自评」以免被当成测量 */
+  confidenceLabel?: string;
   unclear?: boolean;
   unclearReason?: string;
   thumbnailUrl?: string;
@@ -31,7 +33,7 @@ export type EventCardProps = {
 };
 
 export function EventCard(props: EventCardProps) {
-  const { kind, kindLabel, timeLabel, title, detail, confidence, unclear, unclearReason, thumbnailUrl, drill } = props;
+  const { kind, kindLabel, timeLabel, title, detail, confidence, confidenceLabel, unclear, unclearReason, thumbnailUrl, drill } = props;
   const tint = kind === 'audio' ? palette.amber : palette.info;
 
   return (
@@ -42,7 +44,7 @@ export function EventCard(props: EventCardProps) {
         </View>
         <Text style={styles.time}>{timeLabel}</Text>
         <View style={styles.grow} />
-        <Text style={styles.confidence}>置信度 {Math.round(confidence * 100)}%</Text>
+        <Text style={styles.confidence}>{confidenceLabel ?? '置信度'} {Math.round(confidence * 100)}%</Text>
       </View>
 
       <Text style={styles.title}>{title}</Text>

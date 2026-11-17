@@ -47,6 +47,8 @@ export type PostureEvent = {
   /** 机器可读的动作标签，例如 wrist_angle_small / thumb_over_neck */
   label: string;
   confidence: number;
+  /** 这一结论建立在几帧连续观察上（1 = 单帧，最弱）；报告页要如实写出来 */
+  frameCount?: number;
   /** 看不清时置 true，不要硬判；必须给出原因 */
   unclear: boolean;
   unclearReason?: string;
