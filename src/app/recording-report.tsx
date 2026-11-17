@@ -513,19 +513,39 @@ export default function RecordingReportScreen() {
           </Card>
         ) : null}
 
-        <VideoStage
-          key={playerKey}
-          ref={stageRef}
-          source={source}
-          onTimeMs={handleTime}
-          onReady={(actual) => {
-            if (actual > 0 && Math.abs(actual - durationMs) > 500) setDurationMs(actual);
-          }}
-          onError={(message) => {
-            setVideoError(message);
-            console.warn('[recording-report] 视频加载失败', message);
-          }}
-        />
+        {/*
+          示例报告要让人一眼看出"这不是我的录像"。
+          内置的 demo 素材是彩条测试图，技术上标准，但在手机上看很像花屏/乱码，
+          所以示例数据时把画面压暗，并明确盖上「示例画面」。
+        */}
+        <View>
+          <VideoStage
+            key={playerKey}
+            ref={stageRef}
+            source={source}
+            onTimeMs={handleTime}
+            onReady={(actual) => {
+              if (actual > 0 && Math.abs(actual - durationMs) > 500) setDurationMs(actual);
+            }}
+            onError={(message) => {
+              setVideoError(message);
+              console.warn('[recording-report] 视频加载失败', message);
+            }}
+          />
+          {report.source === 'mock' ? (
+            <View pointerEvents="none" style={styles.mockOverlay}>
+              {/* 一条斜置的"琴颈"示意，让占位画面不至于是一块纯黑 */}
+              <View style={styles.mockNeck}>
+                {[0, 1, 2, 3, 4, 5].map((k) => (
+                  <View key={k} style={styles.mockFret} />
+                ))}
+              </View>
+              <Text style={styles.mockOverlayTitle}>示例画面</Text>
+              <Text style={styles.mockOverlayHint}>不是你的录像</Text>
+              <Text style={styles.mockTimecode}>{fmtClock(currentMs)} / {fmtClock(durationMs)}</Text>
+            </View>
+          ) : null}
+        </View>
 
         {videoError ? (
           <Card style={styles.videoErrorCard}>
@@ -748,6 +768,46 @@ export default function RecordingReportScreen() {
 }
 
 const styles = StyleSheet.create({
+  mockOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(11,10,8,0.94)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  mockOverlayTitle: {
+    ...typography.h2,
+    color: palette.text,
+    letterSpacing: 4,
+  },
+  mockNeck: {
+    position: 'absolute',
+    width: '120%',
+    height: 54,
+    backgroundColor: 'rgba(120,88,52,0.35)',
+    transform: [{ rotate: '-16deg' }],
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    alignItems: 'center',
+  },
+  mockFret: {
+    width: 2,
+    height: 54,
+    backgroundColor: 'rgba(220,200,170,0.35)',
+  },
+  mockTimecode: {
+    ...typography.caption,
+    color: palette.textDim,
+    fontVariant: ['tabular-nums'],
+  },
+  mockOverlayHint: {
+    ...typography.caption,
+    color: palette.amber,
+  },
   videoErrorCard: { marginTop: spacing.sm, gap: spacing.sm },
   videoErrorText: { ...typography.caption, color: palette.danger, lineHeight: 18 },
   videoErrorActions: { flexDirection: 'row', gap: spacing.sm },
