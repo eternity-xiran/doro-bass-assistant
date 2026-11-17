@@ -112,8 +112,17 @@ export default function ReportScreen() {
         ...(rec.avgOffsetMs != null ? { avgOffsetMs: rec.avgOffsetMs } : {}),
         issues: rec.issues.map((i) => `${formatTime(i.t)} ${i.label}`),
       });
+      /*
+       * 只有真看了照片，才把「左手/右手/坐姿」三句拼进去。
+       * 没照片时这三句是空的（由 prompt 保证不会编），拼进去也只会留下空行。
+       */
       const text = advice
-        ? [advice.leftHand, advice.rightHand, advice.body, ...advice.advice, advice.encourage, advice.nextDrill]
+        ? [
+            ...(advice.sawImage ? [advice.leftHand, advice.rightHand, advice.body] : []),
+            ...advice.advice,
+            advice.encourage,
+            advice.nextDrill,
+          ]
             .filter(Boolean)
             .join('\n')
         : null;
@@ -331,15 +340,22 @@ export default function ReportScreen() {
           </>
         ) : null}
 
-        {/* 姿势观察时间线（新版：不打分，只留严重程度便于矫正） */}
-        <SectionTitle
-          title="姿势观察"
-          action={
-            record.postureChecks
-              ? `${record.postureChecks} 次观察 · ${record.postureIssuesFound ?? 0} 项待矫正`
-              : undefined
-          }
-        />
+        {/*
+          姿势观察：**只在真有数据时显示**。
+          练习模式不开摄像头，所以 postureLog 一直是空的 ——
+          以前这里永远渲染一句"本次未使用摄像头，没有姿势观察"，
+          等于给一个不存在的能力留了个空壳，反而让人以为"是不是坏了"。
+        */}
+        {(record.postureLog?.length ?? 0) > 0 || record.postureScore != null ? (
+          <SectionTitle
+            title="姿势观察"
+            action={
+              record.postureChecks
+                ? `${record.postureChecks} 次观察 · ${record.postureIssuesFound ?? 0} 项待矫正`
+                : undefined
+            }
+          />
+        ) : null}
         {(record.postureLog?.length ?? 0) > 0 ? (
           <Card style={styles.timeline}>
             {(record.postureLog ?? []).map((p, idx) => (
@@ -369,15 +385,7 @@ export default function ReportScreen() {
               </Text>
             </View>
           </Card>
-        ) : (
-          <Card>
-            <Text style={styles.emptyText}>
-              {record.cameraAvailable
-                ? '本次没有发现需要矫正的姿势问题。'
-                : '本次未使用摄像头，没有姿势观察。'}
-            </Text>
-          </Card>
-        )}
+        ) : null}
 
         {/* 问题时间轴 */}
         <SectionTitle title="问题时间轴" action={record.issues.length > 0 ? `${record.issues.length} 处` : undefined} />

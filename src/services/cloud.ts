@@ -11,7 +11,7 @@ import { MASTER_THRESHOLD } from '../constants/course-data';
 import { STORAGE_KEYS, storage } from '../utils/storage';
 import { markSessionSynced, saveSession } from './local-store';
 import { aiChat } from './ai/client';
-import { CHAT_SYSTEM_PROMPT, POSTURE_SYSTEM_PROMPT } from './ai/coach-prompts';
+import { CHAT_SYSTEM_PROMPT, METRICS_ONLY_SYSTEM_PROMPT, POSTURE_SYSTEM_PROMPT } from './ai/coach-prompts';
 
 export const BUCKET_ID = 'c9bd7451-8fab-4abe-b48b-e004883e2609';
 
@@ -412,9 +412,15 @@ async function callCoachAI(body: Record<string, unknown>, timeoutMs = 25_000): P
   if (body.mode === 'posture') {
     const metrics = (body.metrics ?? {}) as Record<string, unknown>;
     const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl : '';
+    /*
+     * 有图用 POSTURE（能看手型）；没图必须用 METRICS_ONLY。
+     * 练习过程本来就不开摄像头 —— 用 POSTURE 会让模型凭空编"左手怎样、坐姿怎样"。
+     */
     const reply = await aiChat({
-      system: POSTURE_SYSTEM_PROMPT,
-      userText: `本次练习的量化数据：\n${JSON.stringify(metrics, null, 2)}`,
+      system: imageUrl ? POSTURE_SYSTEM_PROMPT : METRICS_ONLY_SYSTEM_PROMPT,
+      userText: imageUrl
+        ? `本次练习的量化数据：\n${JSON.stringify(metrics, null, 2)}`
+        : `本次练习的量化数据（没有照片，只能看数字）：\n${JSON.stringify(metrics, null, 2)}`,
       images: imageUrl ? [imageUrl] : [],
       timeoutMs,
     });
@@ -445,6 +451,8 @@ export interface PostureAdvice {
   advice: string[];
   encourage: string;
   nextDrill: string;
+  /** 这次是否真的看了照片（false 时手型三句话必然为空，界面不该显示"手型"标签） */
+  sawImage: boolean;
 }
 
 function extractJson(text: string): Record<string, unknown> | null {
@@ -469,17 +477,28 @@ export function parsePostureAdvice(raw: string | null): PostureAdvice | null {
   if (!raw) return null;
   const obj = extractJson(raw);
   if (!obj) return null;
-  const posture = (obj.posture && typeof obj.posture === 'object' ? obj.posture : {}) as Record<string, unknown>;
+
+  const hasPosture = Boolean(obj.posture && typeof obj.posture === 'object');
+  const posture = (hasPosture ? obj.posture : {}) as Record<string, unknown>;
   const sev = str(posture.severity, 'none');
   const adviceRaw = Array.isArray(obj.advice) ? obj.advice : [];
+
+  /*
+   * 关键：**没有 posture 字段时，手型三句话一律留空**。
+   * 以前这里写的是"画面中未能看清左手按弦"这类兜底文案 ——
+   * 在"本来就没照片"的场景下，这句话会被当作一条观察显示给用户，
+   * 看起来像 AI 真的看了画面、只是没看清。空字符串表示"这次没有这项"。
+   */
   return {
-    leftHand: str(posture.leftHand, '画面中未能看清左手按弦'),
-    rightHand: str(posture.rightHand, '未能确认右手拨弦位置'),
-    body: str(posture.body, '坐姿与琴位未见明显问题'),
+    leftHand: hasPosture ? str(posture.leftHand) : '',
+    rightHand: hasPosture ? str(posture.rightHand) : '',
+    body: hasPosture ? str(posture.body) : '',
     severity: sev === 'major' ? 'major' : sev === 'minor' ? 'minor' : 'none',
     advice: adviceRaw.filter((a): a is string => typeof a === 'string' && a.trim().length > 0).slice(0, 3),
     encourage: str(obj.encourage, '继续保持，稳比快重要。'),
     nextDrill: str(obj.nextDrill, ''),
+    // 新增：这次是不是真的看了画面（report 据此决定要不要显示"手型"那一行）
+    sawImage: hasPosture,
   };
 }
 

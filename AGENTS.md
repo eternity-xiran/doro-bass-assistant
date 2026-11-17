@@ -13,8 +13,10 @@
 
 - 数据分层：UI → `services/local-store.ts`（SQLite，本地优先）→ `services/cloud.ts`（Supabase 同步 / AI）。
 - 陪练运行时：`services/practice-engine.ts` 的 `PracticeController` 用 setInterval 驱动节拍器；音准由 `services/pitch-tracker.ts` + `utils/pitch.ts` 逐音符判定。
-- 姿势两段式：① 端侧 `services/posture-infer.ts` 从音准数据毫秒级推断手型问题（零成本、不联网）；② 仅当端侧报出问题时，经用户确认抓一帧 → 按区域裁剪 → `bass-coach-ai`（`mode=posture_verify`）复核 → `services/posture-decision.ts` 做一致性决策。视觉永远不能覆盖音频结论。
-- 复核触发链：音频命中 → `pendingReview`（问用户要不要看）→ `activeReview`（引导框）→ 裁剪上传 → 决策落库（`posture_checks_json`）。
+- **姿势只在「录像复盘」里看，练习过程不开摄像头**。练习只有麦克风：音准、节奏、命中率。早先那套「端侧 `posture-infer` 推断 → 抓帧 → `bass-coach-ai` 复核」的链路已随相机一起移除，`posture-infer.ts` / `posture-decision.ts` 不再存在；`PracticeMetrics.postureLog` 保留字段只是为了兼容历史记录，新记录恒为空。
+- 报告页的「姿势观察」**只在真有数据时渲染**（历史记录可能带 `postureLog` 或旧版 `postureScore`）。不要给它加"本次未使用摄像头"这类空态文案 —— 那会让用户以为功能坏了。
+- 报告页的 AI 建议在**没有照片**时必须用 `METRICS_ONLY_SYSTEM_PROMPT`（只谈数字、禁止评价手型）。用 `POSTURE_SYSTEM_PROMPT` 会让模型凭空编"左手手腕塌陷、坐姿前倾"——练习本来就没画面，那是纯捏造。
+- （已移除）曾经有一条「音频命中 → 问用户要不要看 → 引导框 → 裁剪上传 → 决策落库」的视觉复核链。它依赖练习中开相机，与现在的产品定位冲突（练习只看声音，姿势去录像复盘），代码已删，别再按它理解当前流程。
 - 键值持久化 `utils/storage.ts`；auth session 走 `expo-secure-store`。
 - 账号作用域 `services/account-scope.ts` 是唯一来源；本机媒体按账号分目录（`account-files.ts`）；删除数据先云后本地（`data-purge.ts`）。
 - 双轨录像报告（`/recording` → `/recording-report`）：数据契约在 `types/session.ts`，纯逻辑在 `services/recording/timeline.ts`（同步偏移、标记位置、seek 目标、练习循环），mock 数据在 `services/recording/mock-report.ts`，上传在 `upload.ts`（私有桶 + 签名 URL），任务在 `job.ts`（`recording_jobs` 表）。`hooks/useDualRecorder.ts` 负责 3-2-1 + 静音视频 + 独立录音的并发录制与麦克风停滞检测；`components/recording/VideoStage.tsx` 是统一的播放/精确 seek 封装。
