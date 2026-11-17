@@ -63,8 +63,13 @@ export default function PracticeScreen() {
   const [metronomeUri, setMetronomeUri] = useState<string | null>(null);
   const metronome = useAudioPlayer(metronomeUri ? { uri: metronomeUri } : undefined);
 
+  /** 节拍器是否应该在响（练习进行中）。换 BPM 时用它决定要不要续播 */
+  const metronomeWantedRef = useRef(false);
+
   useEffect(() => {
     let cancelled = false;
+    // 换 BPM 时先把旧小节停掉，否则旧节奏还在响、新音轨已经生成，两段会打架
+    if (metronomeWantedRef.current) metronome?.pause();
     void ensureMetronomeTrack(bpm)
       .then((uri) => {
         if (!cancelled) setMetronomeUri(uri);
@@ -79,7 +84,9 @@ export default function PracticeScreen() {
     if (!metronome) return;
     metronome.loop = true;
     metronome.volume = 1;
-  }, [metronome]);
+    // 新音轨就绪：如果练习还在进行，从第 1 拍续播
+    if (metronomeWantedRef.current) void metronome.seekTo(0).then(() => metronome.play());
+  }, [metronome, metronomeUri]);
   const [starting, setStarting] = useState(false);
   const [micReady, setMicReady] = useState(false);
   /** 麦克风不可用的具体原因：之前是静默降级，用户只看到「不可用」不知道为什么 */
@@ -104,6 +111,7 @@ export default function PracticeScreen() {
 
   useEffect(() => {
     return () => {
+      metronomeWantedRef.current = false;
       metronome?.pause();
       controllerRef.current?.dispose();
       controllerRef.current = null;
@@ -143,6 +151,7 @@ export default function PracticeScreen() {
       const beatMs = 60000 / bpm;
       // 4 拍预备拍（用户反馈 8 拍太长；4 拍正好一小节 4/4）
       void metronome?.seekTo(0);
+      metronomeWantedRef.current = true;
       metronome?.play();
       for (let i = 4; i >= 1; i -= 1) {
         setCountIn(i);
@@ -206,6 +215,7 @@ export default function PracticeScreen() {
   const finish = useCallback(async () => {
     if (!lesson || finishing) return;
     setFinishing(true);
+    metronomeWantedRef.current = false;
     metronome?.pause();
     try {
       const ctrl = controllerRef.current;
