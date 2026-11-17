@@ -23,13 +23,18 @@ export type AiChatParams = {
   images?: string[];
   timeoutMs?: number;
   model?: string;
+  /**
+   * 多轮历史（教练对话用）。会插在 system 与本次 userText 之间。
+   * 顺序必须是从旧到新；一般传 `history.slice(0, -1)`，最后一条放 userText。
+   */
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
 };
 
 /** 单次请求默认超时：视觉模型看 6 张图通常 5–20 秒 */
 export const AI_TIMEOUT_MS = 75_000;
 
 type OpenAiMessage = {
-  role: 'system' | 'user';
+  role: 'system' | 'user' | 'assistant';
   content: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
 };
 
@@ -45,6 +50,13 @@ export async function aiChat(params: AiChatParams): Promise<AiChatResult> {
   }
 
   const messages: OpenAiMessage[] = [{ role: 'system', content: params.system }];
+  // 多轮对话：历史放在 system 之后、本轮提问之前
+  if (params.history && params.history.length > 0) {
+    for (const m of params.history) {
+      if (!m.content?.trim()) continue;
+      messages.push({ role: m.role, content: m.content });
+    }
+  }
   if (params.images && params.images.length > 0) {
     messages.push({
       role: 'user',

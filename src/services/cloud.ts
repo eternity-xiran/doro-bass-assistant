@@ -1,12 +1,17 @@
 /**
- * 云端数据层：Supabase 同步 + bass-coach-ai Edge Function 调用。
- * 未登录时全部走本地，不产生任何云端请求。
+ * 数据层：**本机 SQLite 优先**，Supabase 仅作尽力而为的同步。
+ *
+ * 注意 AI 不走这里了：教练对话与姿势点评改由 `services/ai/client.ts` 直连模型
+ * （或走阿里云函数代理）。Supabase 的域名在部分网络下解析不到，
+ * 走边缘函数会让教练功能整个不可用。
  */
 import { supabase, supabaseUrl } from '../supabase/client';
 import type { ChatMessage, LessonProgress, PostureLogEntry, PracticeSessionRecord, UserSettings } from '../types/bass';
 import { MASTER_THRESHOLD } from '../constants/course-data';
 import { STORAGE_KEYS, storage } from '../utils/storage';
 import { markSessionSynced, saveSession } from './local-store';
+import { aiChat } from './ai/client';
+import { CHAT_SYSTEM_PROMPT, POSTURE_SYSTEM_PROMPT } from './ai/coach-prompts';
 
 export const BUCKET_ID = 'c9bd7451-8fab-4abe-b48b-e004883e2609';
 
@@ -391,28 +396,45 @@ export async function pushChatMessage(message: ChatMessage, userId: string): Pro
   if (error) console.warn('[cloud] 问答记录同步失败', error.message);
 }
 
-/* ---------------- AI Edge Function ---------------- */
+/* ---------------- AI（直连模型 / 阿里云代理） ---------------- */
 
-type AiResponse = { content?: string; error?: string };
-
-async function callCoachAI(body: Record<string, unknown>, timeoutMs = 25000): Promise<string | null> {
-  try {
-    const response = await fetch(`${supabaseUrl}/functions/v1/bass-coach-ai`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+/**
+ * 调用教练 AI。
+ *
+ * 【原来是走 Supabase 边缘函数的】`fetch(${supabaseUrl}/functions/v1/bass-coach-ai)`。
+ * 但 Supabase 的域名在国内解析不到，教练对话就整个不可用 —— 用户看到的是"发消息没反应"。
+ * 现在改走 `aiChat`：配了 key 就直连模型，配了代理地址就走阿里云函数。
+ *
+ * 两条路都不通时返回 null，调用方按"未完成"处理（不编造回答）。
+ */
+async function callCoachAI(body: Record<string, unknown>, timeoutMs = 25_000): Promise<string | null> {
+  // 姿势点评：把量化数据当用户输入，图片走 images
+  if (body.mode === 'posture') {
+    const metrics = (body.metrics ?? {}) as Record<string, unknown>;
+    const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl : '';
+    const reply = await aiChat({
+      system: POSTURE_SYSTEM_PROMPT,
+      userText: `本次练习的量化数据：\n${JSON.stringify(metrics, null, 2)}`,
+      images: imageUrl ? [imageUrl] : [],
+      timeoutMs,
     });
-    const json = (await response.json()) as AiResponse;
-    if (!response.ok) {
-      console.warn('[ai] 函数返回异常', response.status, json.error ?? '');
-      return null;
-    }
-    return typeof json.content === 'string' ? json.content : null;
-  } catch (e) {
-    console.warn('[ai] 调用 AI 教练失败', e);
-    return null;
+    return reply.ok ? reply.text : null;
   }
+
+  // 对话：最后一条当本轮提问，之前的作为 history 传进去（保留多轮上下文）
+  const rawMessages = Array.isArray(body.messages) ? (body.messages as Array<{ role: 'user' | 'assistant'; content: string }>) : [];
+  const history = rawMessages.slice(0, -1);
+  const last = rawMessages[rawMessages.length - 1];
+  const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl : '';
+
+  const reply = await aiChat({
+    system: CHAT_SYSTEM_PROMPT,
+    userText: last?.content ?? '',
+    images: imageUrl ? [imageUrl] : [],
+    history: history.length > 0 ? history : undefined,
+    timeoutMs,
+  });
+  return reply.ok ? reply.text : null;
 }
 
 export interface PostureAdvice {

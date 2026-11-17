@@ -8,7 +8,6 @@ import { probeBackend } from '../services/backend-health';
 import { track } from '../services/telemetry';
 import ActivationGate from '../components/ActivationGate';
 import { activationRequired, isActivated } from '../services/activation';
-import { OfflineBanner } from '../components/OfflineBanner';
 
 type WebRuntimeGlobal = typeof globalThis & {
   __ONEDAY_WEB_NATIVE_ERROR_SUPPRESSOR_INSTALLED__?: boolean;
@@ -145,7 +144,14 @@ export default function RootLayout() {
   return (
     <View style={styles.root}>
       <StatusBar style="light" />
-      <OfflineBanner />
+      {/*
+        「本地模式」提示条已移除。
+        原因：这个 App 的数据层本来就是「本机 SQLite 优先」，Supabase 只是可选同步，
+        而它的域名在部分网络下解析不到。留着这条提示只会让人以为"云端坏了"，
+        实际上所有功能（陪练/录像/AI/激活）都不依赖它。
+        probeBackend 仍然保留：探测失败后 guardedFetch 会快速失败，
+        避免云端请求卡住界面。
+      */}
       <View style={styles.content}>
         {/*
           激活闸门：没激活时用闸门替换整个 Stack。
