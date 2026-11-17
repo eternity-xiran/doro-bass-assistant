@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Stack } from 'expo-router';
+import { useRef, useEffect, useState } from 'react';
+import { usePathname, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { AppState, View, Text, StyleSheet, Platform } from 'react-native';
 import { initAccountScope } from '../services/account-scope';
@@ -121,6 +121,21 @@ const styles = StyleSheet.create({
 export default function RootLayout() {
   // 激活闸门：构建时配了 EXPO_PUBLIC_ACTIVATION_URL 才启用
   const [unlocked, setUnlocked] = useState(() => isActivated());
+  /**
+   * 页面访问埋点。
+   *
+   * 有了它才能回答"用户到底进了哪些页面"——之前只有 app_open，
+   * 两个练习入口（练习 / 实时练习）谁在被用完全看不出来。
+   */
+  const pathname = usePathname();
+  const lastPageRef = useRef<string>('');
+  useEffect(() => {
+    // 归一成一个短标识：/practice → practice；(tabs) 这类分组不参与统计
+    const page = (pathname || '/').split('/').filter(Boolean).pop() ?? 'root';
+    if (page === lastPageRef.current) return;
+    lastPageRef.current = page;
+    track('page_view', { page: page === '(tabs)' ? 'tabs' : page });
+  }, [pathname]);
   // 启动先确认当前账号作用域，本机练习/问答/进度都按它隔离
   useEffect(() => {
     void initAccountScope();

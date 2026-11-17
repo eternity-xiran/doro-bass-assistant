@@ -359,6 +359,10 @@ export default function PracticeScreen() {
                 : router.replace('/courses')
             }
           />
+          {/* 两个练习入口的分工要说清楚，否则用户看不出差别 */}
+          <Text style={styles.entryHint}>
+            想给这一遍打分、留记录 → 用这里；想反复磨卡住的几个音、可停可退 → 用「实时练习」。
+          </Text>
           <Button label="自己选一节课" variant="secondary" onPress={() => router.replace('/courses')} />
         </ScrollView>
       </SafeView>
