@@ -1,0 +1,43 @@
+# 行尾统一为 LF（仓库与工作区都是）。
+#
+# 为什么需要这个文件：
+#   Windows 上 PowerShell 的 [IO.File]::WriteAllText / WriteAllLines 默认写 CRLF，
+#   而本仓库其余文件是 LF。结果只改一行的文件在 diff 里显示成"整文件重写"，
+#   多会话并行时尤其难审——看 diff 根本分不出真正改了什么。
+#
+#   `* text=auto eol=lf` 让 git 在入库和检出时都统一成 LF，
+#   即使某个工具写了 CRLF，也不会再污染仓库。
+#
+# 二进制文件显式标记，禁止任何行尾转换（否则可能损坏文件）。
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.bmp binary
+
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
+
+*.wav binary
+*.mp3 binary
+*.m4a binary
+*.aac binary
+*.mp4 binary
+*.mov binary
+
+*.zip binary
+*.apk binary
+*.aab binary
+*.aar binary
+*.jar binary
+*.keystore binary
+*.jks binary
+
+# 锁文件与自动生成的类型文件不做行尾转换，避免无意义的 diff
+pnpm-lock.yaml text eol=lf
