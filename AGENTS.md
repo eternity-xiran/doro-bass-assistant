@@ -50,4 +50,10 @@
 - 平台后端只有 Deno Edge Functions，没有 FFmpeg/OpenCV/MediaPipe/Python 运行时，所以服务端抽帧+关键点管线在平台内不可能跑；报告里的 mock 数据必须打 `source: 'mock'` 并在页面顶栏明示，不能混进 job 的分析结果。
 - **改「坐标系」必须连所有使用方一起改**：修调弦表那次只改了定义（`services/fretboard.ts` 的 28/33/38/43），漏了 25 处课程数据里的裸数字（`[[40,4],[45,4],...]` 本意是空弦）。这类数字**类型完全相同**，`tsc` 一声不响，后果是从「永远判错」恶化成「要求用户弹 12 品」。做法：改了音高/单位/阈值这类常量后，**grep 那个数字本身**（不只 grep 变量名），并给关键数据补「语义断言」——例如「空弦长音这一课的音高集合必须等于 [28,33,38,43]」，而不是只断言"能弹"。
 - 同理，`patternOf` 这类"数据转换"函数如果少产出字段（`{midi,name}` 缺 `string/fret`），下游不会报错，只是**静默不显示**：练习页的「N 弦 M 品」和 TAB 谱都空白。凡是「可选字段驱动 UI」的地方，要么在转换处补齐，要么在断言里强制要求字段存在（本项目现在遍历所有课程强制要求 `string/fret` 非空）。
+- **同一工作区可能有多个会话同时改代码**。症状：`git status` 里冒出你没写过的改动、`git log` 里出现不是你做的提交（带 BOM 的提交信息是一个可辨识特征）、整文件 diff 其实只是 CRLF/LF 差异。对策：
+  ① 提交前先看 `git status` 与 `git log -3`，别默认工作区只有自己；
+  ② 用 `git add <具体路径>` 而不是 `git add -A`，避免把别人的半成品一起提交；
+  ③ 本仓库是 LF，PowerShell 的 `[IO.File]::WriteAllText` 写出来是 CRLF，会造成整文件 diff，写完要 `.Replace("\r\n", "\n")` 归一；
+  ④ 遇到不是自己写的提交，**先审再推**：`git show --stat` 看范围，跑 `tsc` + `tests` + `expo export`，确认能过再 push，别盲目推也别盲目回滚。
+- 埋点「写了、发得出去、但服务端看不见」是独立于前端的第二层坑：客户端 `sanitizeProps` 允许「数字 + 短字符串」，而服务端 `handleTrack` 曾经只收 number，于是 `track('error', { where:'mic', code:'start_failed' })` 到服务端只剩事件名、内容全空。**新增带字符串字段的埋点后，必须回到服务端确认它也收字符串**（现在两边都收 ≤40 字符、去掉控制符、字段数上限 8）。判断标准：不是"代码里有没有这行"，而是"SLS 里能不能看到这个字段"。
 - 用 PowerShell 的 here-string 给 `git commit -m` 传含引号/中文的多行消息会被拆成多个 pathspec，报 `pathspec ... did not match any file(s)` 而提交根本没发生（`git log` 还停在上一条）。可靠做法：把消息写进临时文件，用 `git commit -F <文件>`，写完删掉。
