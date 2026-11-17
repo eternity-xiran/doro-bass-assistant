@@ -99,20 +99,65 @@ export interface PitchResult {
 }
 
 /**
+ * 降采样（box 平均）。
+ *
+ * 【为什么可以这么做】贝斯基频 < 200Hz，泛音主要能量 < 1kHz。
+ * 48kHz 对这段信号是**严重过采样** —— 保留 16kHz 完全够（奈奎斯特 8kHz）。
+ * 降 k 倍，计算量降到约 1/k²（窗口和 lag 数量都变少）。
+ *
+ * 【为什么用平均而不是直接抽取】直接每 k 个取一个会混叠，
+ * 高频噪声折回低频区，把基频测歪。box 平均相当于粗糙低通，够用。
+ */
+function decimate(frame: Float32Array, sampleRate: number, targetRate = 16000) {
+  const k = Math.max(1, Math.floor(sampleRate / targetRate));
+  if (k <= 1) return { buf: frame, sr: sampleRate };
+  const n = Math.floor(frame.length / k);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) {
+    let sum = 0;
+    const base = i * k;
+    for (let j = 0; j < k; j += 1) sum += frame[base + j];
+    out[i] = sum / k;
+  }
+  return { buf: out, sr: sampleRate / k };
+}
+
+export type DetectOptions = {
+  /**
+   * 已知的期望频率（当前目标音，或上一次的估计值）。
+   *
+   * 【为什么这个参数能把速度提升一个数量级】
+   * 不给提示时要扫 minFreq..maxFreq 全部 lag（41Hz 附近约 1500 个），
+   * 每个 lag 还要内层累加几千次 —— 单帧上千万次乘加。
+   * 给了提示，只需在 ±tolerance 内扫（通常一两百个）。
+   *
+   * 判定标准没有放松：仍然是"在范围内找相关度最高的"，
+   * 只是把搜索范围收窄到音乐上合理的区间。
+   */
+  hintHz?: number;
+  /** 允许偏离提示音多少音分，默认 300（大三度） */
+  toleranceCents?: number;
+};
+
+/**
  * 自相关求基频。
  *
  * @param frame      PCM 采样（Float32，范围约 -1..1）
  * @param sampleRate 采样率（这个项目里是 44100 或 48000）
  * @param minFreq    最低可接受频率。贝斯 5 弦 B0 ≈ 30.87Hz，所以默认 30
  * @param maxFreq    最高可接受频率。约到 G5 ≈ 784Hz，默认 800（留余量）
+ * @param opts       可选：给 hintHz 可把搜索范围收窄到提示音附近（快一个数量级）
  */
 export function detectPitch(
   frame: Float32Array,
   sampleRate: number,
   minFreq = 30,
   maxFreq = 800,
+  opts: DetectOptions = {},
 ): PitchResult {
-  const size = frame.length;
+  // 第一步：降采样，先把规模砍下来（48k → 16k）
+  const { buf: src, sr } = decimate(frame, sampleRate);
+  const size = src.length;
   // 太短的窗口什么也算不出来，直接认输比给个错值强
   if (size < 128) return { freq: null, clarity: 0 };
 
@@ -130,7 +175,7 @@ export function detectPitch(
   const buf = new Float32Array(size);
   let energy = 0;
   for (let i = 0; i < size; i++) {
-    const v = frame[i] - mean;
+    const v = src[i] - mean;
     buf[i] = v;
     energy += v * v;
   }
@@ -148,44 +193,82 @@ export function detectPitch(
    *   这正是"贝斯低音测不准"的根源：窗口 2048 点时 maxLag 只有 1024（30Hz 需要 1470），
    *   E1（1080 点周期）勉强够、B0 就直接被截断了。
    */
-  const minLag = Math.max(2, Math.floor(sampleRate / maxFreq));
-  const maxLag = Math.min(Math.floor(size / 2), Math.floor(sampleRate / minFreq));
+  let minLag = Math.max(2, Math.floor(sr / maxFreq));
+  let maxLag = Math.min(Math.floor(size / 2), Math.floor(sr / minFreq));
+  // 第二步：有提示就在提示音附近扫，否则全范围扫
+  if (opts.hintHz && opts.hintHz > 0) {
+    const tol = opts.toleranceCents ?? 300;
+    const ratio = Math.pow(2, tol / 1200);
+    const centerLag = sr / opts.hintHz;
+    minLag = Math.max(minLag, Math.floor(centerLag / ratio));
+    maxLag = Math.min(maxLag, Math.ceil(centerLag * ratio));
+  }
   if (maxLag <= minLag) return { freq: null, clarity: 0 };
 
   /*
-   * 第三步：逐个试每个 lag，找相关度最高的。
+   * 第三步：YIN 的差分函数 d(τ) = Σ (x[i] - x[i+τ])²
    *
-   * 【为什么用「归一化」自相关】
-   *   朴素的 `sum(a[i] * a[i+lag])` 在 lag 变大时会天然变小（重合的部分变少），
-   *   结果永远偏向"最短周期"，也就是高八度。
-   *   除以两段的能量 sqrt(normA * normB)，就把"相似度"和"能量大小"分开了，
-   *   得到的值落在 -1..1，可以直接比较。
+   * 【为什么不用自相关】自相关在"短 lag"处天然接近 1（相邻采样点本来就相似），
+   * 这个 DC 主瓣会让"取第一个峰"的策略误判成 800Hz。差分函数在 τ=0 处为 0，
+   * 越接近真实周期越小，天生没有这个问题。
    */
-  let bestLag = -1;
-  let bestCorr = -Infinity;
-  for (let lag = minLag; lag <= maxLag; lag++) {
-    let corr = 0;
-    let normA = 0;
-    let normB = 0;
-    for (let i = 0; i + lag < size; i++) {
-      corr += buf[i] * buf[i + lag];
-      normA += buf[i] * buf[i];
-      normB += buf[i + lag] * buf[i + lag];
+  const diff = new Float32Array(maxLag + 1);
+  for (let tau = 1; tau <= maxLag; tau += 1) {
+    let sum = 0;
+    for (let i = 0; i + tau < size; i += 1) {
+      const v = buf[i] - buf[i + tau];
+      sum += v * v;
     }
-    const denom = Math.sqrt(normA * normB);
-    const normalized = denom > 1e-9 ? corr / denom : 0;
-    if (normalized > bestCorr) {
-      bestCorr = normalized;
-      bestLag = lag;
+    diff[tau] = sum;
+  }
+
+  /*
+   * 第四步：累积均值归一化 CMND —— 抹掉"长 lag 天然更大"的偏差。
+   * 归一化后，真正的周期处会形成一个接近 0 的深谷，而 2T、3T 处也有谷，
+   * 但**第一个**足够深的谷就是基频（这正好解决了八度误判）。
+   */
+  const cmnd = new Float32Array(maxLag + 1);
+  cmnd[0] = 1;
+  let running = 0;
+  for (let tau = 1; tau <= maxLag; tau += 1) {
+    running += diff[tau];
+    cmnd[tau] = running > 1e-12 ? (diff[tau] * tau) / running : 1;
+  }
+
+  /** 谷底判定阈值：YIN 论文的经验值 0.15；越低越严格 */
+  const YIN_THRESHOLD = 0.15;
+  let bestLag = -1;
+  let bestVal = 1;
+  for (let tau = Math.max(1, minLag); tau <= maxLag; tau += 1) {
+    if (cmnd[tau] < YIN_THRESHOLD) {
+      // 落在谷里后继续往右走到谷底，避免停在下降沿上
+      while (tau + 1 <= maxLag && cmnd[tau + 1] < cmnd[tau]) tau += 1;
+      bestLag = tau;
+      bestVal = cmnd[tau];
+      break;
+    }
+  }
+  // 没有明显谷：退化成取范围内最小值，并用它算清晰度（可能是噪声或和弦）
+  if (bestLag < 0) {
+    for (let tau = Math.max(1, minLag); tau <= maxLag; tau += 1) {
+      if (cmnd[tau] < bestVal) {
+        bestVal = cmnd[tau];
+        bestLag = tau;
+      }
     }
   }
 
   /*
-   * 第四步：可信度门槛。
-   * 0.6 这个值不是随便定的 —— 低于它意味着"这段声音不太像单一音高"，
-   * 此时宁可返回 null（= 没听清），也不要给一个错频率害得后面误判成"弹错音"。
+   * 可信度门槛。
+   * 相当于"最像周期信号的程度"：干净的单音 → cmnd ≈ 0 → clarity ≈ 1；
+   * 噪声/多音混合 → cmnd 大 → clarity 低。
+   * 0.4 的门槛（= clarity 0.6）与原来的口径对齐：宁可返回 null（没听清），
+   * 也不要给一个错频率害得后面误判成"弹错音"。
    */
-  if (bestLag < 0 || bestCorr < 0.6) return { freq: null, clarity: Math.max(0, bestCorr) };
+  if (bestLag < 0 || bestVal > 0.4) {
+    return { freq: null, clarity: Math.max(0, Math.min(1, 1 - bestVal)) };
+  }
+  const bestCorr = 1 - bestVal; // 只用于下面插值与返回，语义是"清晰度"
 
   /*
    * 第五步：抛物线插值（parabolic interpolation）—— 把精度从"整数采样点"提到"小数"。
@@ -223,11 +306,11 @@ export function detectPitch(
     const shift = Math.abs(denom) > 1e-9 ? (0.5 * (a - c)) / denom : 0;
     // 夹在 ±0.5 之间：插值只应该在"相邻两个整数点之间"微调，超出说明拟合不可信
     const refinedLag = lag + Math.max(-0.5, Math.min(0.5, shift));
-    return { freq: sampleRate / refinedLag, clarity: bestCorr };
+    return { freq: sr / refinedLag, clarity: bestCorr };
   }
 
   // 落在扫描边界上时无法插值（没有左右邻居），只能用整数 lag
-  return { freq: sampleRate / lag, clarity: bestCorr };
+  return { freq: sr / lag, clarity: bestCorr };
 }
 
 /*

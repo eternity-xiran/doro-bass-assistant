@@ -93,14 +93,24 @@ export const TUNING_PRESETS: TuningPreset[] = [
 ];
 
 /** 调音专用取值：需要比练习判定更高的灵敏度，且不随练习预设变动 */
+/**
+ * 调音器专用参数 —— 和练习模式的区别是"低频要更宽容"。
+ *
+ * 实测背景：41Hz 的基频在手机麦克风上能量很弱，200ms 窗口里只有 8 个周期，
+ * 稍微有点环境噪声就判成"没听到"。所以这里：
+ *   - frameMs 200 → 300：低频多几个周期，信噪比明显改善（代价是响应慢 100ms，调音时可以接受）
+ *   - minRms 0.006 → 0.003：不要求弹得多响
+ *   - minClarity 0.6 → 0.5：YIN 的 CMND 对含噪低音本来就更保守，放宽一点更实用
+ *   - hitCents 保持 5：**精度不放宽**，调准了就是调准了
+ */
 export const TUNER_TUNING: PitchTuning = {
-  minClarity: 0.6,
+  minClarity: 0.5,
   missRatio: 0.2,
   hitCents: 5,
   windowSkipRatio: 0,
-  frameMs: 200,
+  frameMs: 300,
   hopRatio: 0.5,
-  minRms: 0.006,
+  minRms: 0.003,
   perfectCents: 5,
   goodCents: 15,
 };
