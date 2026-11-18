@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import {
   RecordingPresets,
@@ -48,6 +48,12 @@ export default function PracticeScreen() {
   const [snap, setSnap] = useState<EngineSnapshot | null>(null);
   /** 供回调读取"当前是否在练"，避免把 snap 塞进 useCallback 依赖里导致频繁重建 */
   const runningRef = useRef(false);
+  /** 预备拍阶段的中途中止标记：用户离开页面时置 true，倒计时循环自己退出 */
+  const abortRef = useRef(false);
+  /** 正常结束时置 true：跳转复盘页也会触发 blur，但那时不该"中止" */
+  const finishedRef = useRef(false);
+  /** 供 blur 回调判断"是否在预备拍中"（state 在闭包里会过期） */
+  const countInRef = useRef<number | null>(null);
   const getLivePoints = useCallback(() => trackerRef.current.getLivePoints(), []);
   runningRef.current = !!snap?.running;
   const livePoints = useLiveSamples(getLivePoints, !!snap?.running && !!snap?.pitchListening);
@@ -93,6 +99,8 @@ export default function PracticeScreen() {
   const [micIssue, setMicIssue] = useState<'permission' | 'start_failed' | null>(null);
   /** 预备拍剩余拍数；null = 不在预备拍阶段 */
   const [countIn, setCountIn] = useState<number | null>(null);
+  // 让 blur 回调能读到最新值（state 在闭包里会过期）
+  countInRef.current = countIn;
   /** 跟拍键开关：默认开启（麦克风没开时它是唯一能记节奏的手段） */
   const [tapOn, setTapOn] = useState(true);
   const [finishing, setFinishing] = useState(false);
@@ -134,6 +142,9 @@ export default function PracticeScreen() {
   /** 真正启动一次陪练会话：只有节拍器 + 麦克风，不开相机 */
   const beginPractice = useCallback(async () => {
     if (!lesson || starting) return;
+    // 每次开始都重置中止标记，避免上一次的"已放弃"影响这一次
+    abortRef.current = false;
+    finishedRef.current = false;
     setStarting(true);
     try {
       await ensureMic();
@@ -154,6 +165,13 @@ export default function PracticeScreen() {
       metronomeWantedRef.current = true;
       metronome?.play();
       for (let i = 4; i >= 1; i -= 1) {
+        // 用户在预备拍期间退出了页面：直接中止，不进入正式练习
+        if (abortRef.current) {
+          setCountIn(null);
+          metronomeWantedRef.current = false;
+          metronome?.pause();
+          return;
+        }
         setCountIn(i);
         void Haptics.impactAsync(
           i === 1 ? Haptics.ImpactFeedbackStyle.Heavy : Haptics.ImpactFeedbackStyle.Light,
@@ -161,6 +179,8 @@ export default function PracticeScreen() {
         await new Promise((r) => setTimeout(r, beatMs));
       }
       setCountIn(null);
+      // 后面要正式计时了，这里再确认一次没有被中途取消
+      if (abortRef.current) return;
 
       const ctrl = new PracticeController(lesson, bpm, trackerRef.current);
       controllerRef.current = ctrl;
@@ -285,6 +305,8 @@ export default function PracticeScreen() {
         recordSessionProgress(record);
         // 这次练完了，草稿不再需要
         clearDraft();
+        // 先标记"这次是正常结束"，否则跳转触发的 blur 会被当成中途放弃
+        finishedRef.current = true;
         router.replace({ pathname: '/report', params: { id: record.id, audio: audioUri ?? '' } });
         return;
       }
@@ -316,21 +338,102 @@ export default function PracticeScreen() {
 
   const toggleTap = useCallback(() => setTapOn((v) => !v), []);
 
-  /** 退出练习：把速度与已练时长存成草稿，下次进来能接着练 */
-  const quit = useCallback(() => {
-    if (lesson) {
-      saveDraft({
-        lessonId: lesson.id,
-        taskTitle: lesson.taskTitle,
-        bpm,
-        elapsedSec: snap?.elapsedSec ?? 0,
-        updatedAt: Date.now(),
-      });
+  /**
+   * 硬停止：把这次练习彻底收掉，**不保存会话、不生成报告**。
+   *
+   * 用在两个地方：用户确认退出、以及切到别的页面（页面失焦）。
+   * 注意它和 `finish()` 的区别：finish 是"练完了，存记录 + 去复盘"，
+   * 这里是"这次不算数"。
+   */
+  const stopHard = useCallback(async () => {
+    try {
+      controllerRef.current?.dispose();
+    } catch {
+      // 引擎已经停了也无所谓
     }
-    controllerRef.current?.dispose();
     controllerRef.current = null;
-    router.back();
-  }, [lesson, bpm, snap?.elapsedSec, router]);
+    try {
+      trackerRef.current.stop();
+    } catch {
+      // 追踪器没启动过会抛，忽略
+    }
+    try {
+      await recorder.stop();
+    } catch {
+      // 没在录时 stop 会抛，忽略
+    }
+    metronomeWantedRef.current = false;
+    metronome?.pause();
+    Speech.stop();
+    setSnap(null);
+    setCountIn(null);
+  }, [recorder, metronome]);
+
+  /** 把「练到哪、速度多少」记成草稿：下次进来能接着练，但这次不生成报告 */
+  const rememberDraft = useCallback(() => {
+    if (!lesson) return;
+    saveDraft({
+      lessonId: lesson.id,
+      taskTitle: lesson.taskTitle,
+      bpm,
+      elapsedSec: snap?.elapsedSec ?? 0,
+      updatedAt: Date.now(),
+    });
+  }, [lesson, bpm, snap?.elapsedSec]);
+
+  /**
+   * 用户点「退出」。
+   *
+   * 之前是直接 `router.back()` —— 练到一半手一滑就出去了，既没有确认、
+   * 也没说清"这次算不算数"。现在先问一句，并明确告诉用户：
+   * **这次不会生成复盘**，但进度会留着。
+   */
+  const quit = useCallback(() => {
+    const active = runningRef.current || countInRef.current != null;
+    if (!active) {
+      router.back();
+      return;
+    }
+    Alert.alert(
+      '退出这次练习？',
+      '这次不会生成复盘报告，已经练的时长会保留，下次进来可以接着练。',
+      [
+        { text: '继续练', style: 'cancel' },
+        {
+          text: '退出',
+          style: 'destructive',
+          onPress: () => {
+            abortRef.current = true;
+            rememberDraft();
+            // 先停干净再离开，避免麦克风/录音在后台还开着
+            void stopHard().finally(() => router.back());
+          },
+        },
+      ],
+    );
+  }, [rememberDraft, stopHard, router]);
+
+  /*
+   * 切到别的页面 → 自动停止，且这次不生成报告。
+   *
+   * 为什么必须有：练习时麦克风、录音、节拍器都在跑，如果用户直接点了底部
+   * 其他 Tab（比如去课程页），这些东西会在后台继续占着麦克风和电量，
+   * 而且回来时页面状态是"还在练"——用户完全不知道那次算不算数。
+   *
+   * 规则：正在练或正在预备拍 → 中止 + 留草稿；正常结束时（finishedRef）→ 什么都不做。
+   */
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        if (finishedRef.current) return;
+        const active = runningRef.current || countInRef.current != null;
+        if (!active) return;
+        abortRef.current = true;
+        rememberDraft();
+        void stopHard();
+      };
+    }, [rememberDraft, stopHard]),
+  );
 
   if (!lesson) {
     // 从底部「陪练」Tab 直接进来时没有 lessonId：这里不是错误页，而是这次练习的入口
@@ -581,7 +684,7 @@ export default function PracticeScreen() {
                 loading={starting}
               />
             )}
-            <Button label="退出" variant="ghost" onPress={quit} />
+            <Button label="退出练习" variant="ghost" onPress={quit} />
           </View>
 
           {running && micReady && recorderState.durationMillis > 0 ? (
