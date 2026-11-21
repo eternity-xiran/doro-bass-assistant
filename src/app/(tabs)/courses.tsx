@@ -10,6 +10,8 @@ import { loadProgressMap } from '../../services/progress-store';
 import { subscribeScope } from '../../services/account-scope';
 import { palette, radius, scoreColor, spacing, typography } from '../../constants/theme';
 import type { Lesson, LessonProgress } from '../../types/bass';
+import { aiChat } from '../../services/ai/client';
+import { generateBasslineLesson, rootNameOf } from '../../services/ai/bassline-run';
 
 export default function CoursesScreen() {
   const router = useRouter();
@@ -33,6 +35,41 @@ export default function CoursesScreen() {
   );
   const totalLessons = useMemo(() => COURSE_UNITS.reduce((s, u) => s + u.lessons.length, 0), []);
 
+  /**
+   * 临时生成一条练习。
+   *
+   * 为什么不进课程表：生成内容是一次性的，塞进静态表会让"已掌握/进度"统计失真。
+   * 走内存注册表，练完就失效，界面也不会把它算进课程总数。
+   * 模型失败时自动退回规则练习，并在提示里如实说明来源——不假装是 AI 生成的。
+   */
+  const [generating, setGenerating] = useState(false);
+  const [genHint, setGenHint] = useState<string | null>(null);
+
+  const onGenerate = useCallback(async () => {
+    if (generating) return;
+    setGenerating(true);
+    setGenHint(null);
+    try {
+      const spec = { rootPc: 9, bars: 1, startFret: 0, spanFret: 7, bpm: 60 };
+      const out = await generateBasslineLesson({
+        spec,
+        rootName: rootNameOf(spec.rootPc),
+        chat: async ({ system, user }) => {
+          const r = await aiChat({ system, userText: user });
+          return r.ok ? { ok: true, text: r.text } : { ok: false, error: r.error };
+        },
+      });
+      if (out.source === 'rule-fallback') {
+        setGenHint(`模型这次没给出可用的线（${out.failCode ?? '未知原因'}），已退回规则练习`);
+      }
+      router.push({ pathname: '/practice', params: { lessonId: out.lesson.id } });
+    } catch (e) {
+      setGenHint('生成失败：' + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      setGenerating(false);
+    }
+  }, [generating, router]);
+
   return (
     <SafeView edges={['top']}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
@@ -43,6 +80,17 @@ export default function CoursesScreen() {
         <View style={styles.progressBar}>
           <View style={[styles.progressFill, { width: `${Math.round((doneCount / totalLessons) * 100)}%` }]} />
         </View>
+
+        <Pressable onPress={onGenerate} disabled={generating} style={{ marginBottom: spacing.md }}>
+          <Card>
+            <Text style={{ color: palette.amber, fontWeight: '700', marginBottom: 4 }}>
+              {generating ? '正在生成…' : 'AI 生成一条练习'}
+            </Text>
+            <Text style={{ color: palette.textDim, fontSize: 12, lineHeight: 17 }}>
+              {genHint ?? '按当前把位临时出一条贝斯线，练完即弃；模型不给力时退回根音五度练习'}
+            </Text>
+          </Card>
+        </Pressable>
 
         {COURSE_UNITS.map((unit, unitIndex) => (
           <View key={unit.id} style={styles.unitBlock}>

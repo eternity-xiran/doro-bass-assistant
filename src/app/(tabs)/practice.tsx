@@ -16,6 +16,7 @@ import SafeView from '../../components/SafeView';
 import { Button, Card, Tag } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import { findLesson, pickTodayLesson } from '../../constants/course-data';
+import { findGeneratedLesson } from '../../services/generated-lessons';
 import { PracticeController, loadSettings, saveSettings, type EngineSnapshot } from '../../services/practice-engine';
 import { usePitchTracker } from '../../services/pitch-tracker';
 import PitchLiveCurve, { useLiveSamples } from '../../components/PitchLiveCurve';
@@ -40,7 +41,12 @@ import type { PracticeDraft, PracticeSessionRecord } from '../../types/bass';
 export default function PracticeScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ lessonId?: string; reportId?: string }>();
-  const lesson = useMemo(() => findLesson(params.lessonId ?? '') ?? null, [params.lessonId]);
+  const lesson = useMemo(
+    // 静态课程表优先；生成练习只在内存注册表里，重启即失效——届时返回 null，
+    // 页面照常提示"课程不存在"，不会假装还能练。
+    () => findLesson(params.lessonId ?? '') ?? findGeneratedLesson(params.lessonId),
+    [params.lessonId],
+  );
   const settings = useMemo(() => loadSettings(), []);
   const controllerRef = useRef<PracticeController | null>(null);
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY });
