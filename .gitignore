@@ -155,3 +155,8 @@ meoo-cloud-snapshot.json
 *.zip
 # supabase CLI 的本地状态（link 生成，含项目 ref，不入库）
 /supabase/.temp/
+
+# 工具脚本的编译产物（tools/ 下每个探针一个）
+/tools/build-*
+# 关键点探针的输出：每次跑都会变，属于本地测量结果
+/report/
