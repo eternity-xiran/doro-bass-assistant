@@ -124,3 +124,43 @@ docs/开发笔记.md → 待补模块 → "关键点可行性"
 结论：路线 Y 成立 / 只做粗粒度 / 放弃
 下一步：___
 ```
+
+---
+
+## 六、本机跑法（推荐，2026-11-21 更新）
+
+Colab 在国内需要代理。更稳的是本地跑，装一次就一直能用：
+
+```powershell
+# 1) 装 Python 3.12（mediapipe 只到 cp312，3.13/3.14 装不上）
+winget install -e --id Python.Python.3.12
+
+# 2) 建独立环境并装依赖（清华源）
+C:\Users\28597\AppData\Local\Programs\Python\Python312\python.exe -m venv D:\venv\kp
+D:\venv\kp\Scripts\pip.exe install -i https://pypi.tuna.tsinghua.edu.cn/simple mediapipe opencv-python
+
+# 3) 跑（模型会自动下到 ~/.cache/doro/）
+D:\venv\kp\Scripts\python.exe tools\keypoint-probe.py --video C:\path\to\clip.mp4
+```
+
+### 两个必踩的坑（都已踩过）
+
+**① mediapipe 已经删掉 `mp.solutions` 旧 API。**
+  0.10.35 和 1.2.3 都没有 `solutions`，只剩 Tasks API，而 Tasks API **不打包模型**，
+  必须单独放一个 `hand_landmarker.task`。脚本会自动从
+  `storage.googleapis.com` 下载（该域名可达，约 7.5MB）。
+
+**② 路径不能含中文。**
+  mediapipe 的 C++ 层打不开含中文的路径，会报
+  `FileNotFoundError: Unable to open file at D:\xixi\测试\models\...`。
+  模型和视频都放到纯英文目录，例如 `C:\Users\<你>\.cache\doro\`。
+
+### 控制台中文乱码
+
+PowerShell 默认 GBK，Python 输出 UTF-8 会花屏。跑之前先执行：
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'; chcp 65001 | Out-Null
+```
+
+或者不看控制台，直接读 `report/summary.txt`（UTF-8，内容完整）。
