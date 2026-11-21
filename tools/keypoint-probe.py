@@ -124,8 +124,13 @@ def probe(args):
     os.makedirs(OUT_DIR, exist_ok=True)
     rows = []
 
+    last_wrist = None  # 最近邻跟踪的锚点（换视频时重置）
+
     with vision.HandLandmarker.create_from_options(options) as lm:
         for name, rgb, w, h in iter_frames(args):
+            if name.endswith("#0"):
+                last_wrist = None
+
             mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
             res = lm.detect(mp_img)
 
@@ -135,17 +140,26 @@ def probe(args):
                 print("  - %-26s 无手" % name)
                 continue
 
-            # 取包围盒最大的那只手（另一只可能是拨弦手或误检）
+            # 选哪只手：最近邻跟踪，而不是每帧取面积最大的那只。
+            #
+            # 踩过的坑：按面积选会在左右手之间来回跳（拨弦手靠近镜头时就抢过去），
+            # 帧间位移立刻涨到上千像素——那不是抖动，是换了个人。
+            # 这里沿用「离上一帧手腕最近」的那只，保证整段跟的是同一只手。
             best = None
             for hand in res.hand_landmarks:
                 xs = [p.x for p in hand]
                 ys = [p.y for p in hand]
                 bw = (max(xs) - min(xs)) * w
                 bh = (max(ys) - min(ys)) * h
-                if best is None or bw * bh > best[0]:
-                    best = (bw * bh, hand, bw)
+                wx, wy = hand[WRIST].x * w, hand[WRIST].y * h
+                if last_wrist is None:
+                    score = bw * bh            # 第一帧没有参照，先按面积
+                else:
+                    score = -((wx - last_wrist[0]) ** 2 + (wy - last_wrist[1]) ** 2)
+                if best is None or score > best[0]:
+                    best = (score, hand, bw, (wx, wy))
 
-            _, hand, bw = best
+            _, hand, bw, last_wrist = best
             th = hand[THUMB_TIP]
             wr = hand[WRIST]
             rows.append(dict(frame=name, w=w, h=h, hands=len(res.hand_landmarks),
