@@ -90,14 +90,24 @@ export function buildBasslineUserMessage(spec: BasslineSpec): string {
   const midis = allowedMidisFor(spec);
   const naming = midis.map((m) => `${m}(${midiToName(m)})`).join('、');
 
+  // 根音在当前窗口内的最低一个音：直接给它当成第 1 个音，
+  // 比反复强调"首拍必须是根音"有效——实测里模型会照着示例抄结构。
+  const rootMidi = midis.find((m) => ((m % 12) + 12) % 12 === root);
+  const head = rootMidi === undefined ? '' : String(rootMidi);
+
   return [
     `调：以音级 ${root} 为根音的小调五声音阶`,
     `小节数：${bars}（共 ${bars * 4} 个音，一拍一个）`,
     `把位：${spec.startFret} 到 ${spec.startFret + span} 品`,
     spec.bpm ? `速度参考：${spec.bpm} BPM` : '',
     `可用音符（midi(音名)）：${naming}`,
-    `第一个音必须是根音（音级 ${root}）。`,
-    '只输出 JSON。',
+    rootMidi === undefined
+      ? `根音在该把位窗口内弹不出来，请从可用音符里选最接近的。`
+      : `第 1 个音必须是 ${rootMidi}（根音）。`,
+    head
+      ? `照这个结构输出（第 1 个音已替你写好）：{"notes":[{"midi":${head}},{"midi":……},……]}`
+      : '',
+    '只输出 JSON，不要解释。',
   ]
     .filter(Boolean)
     .join('\n');

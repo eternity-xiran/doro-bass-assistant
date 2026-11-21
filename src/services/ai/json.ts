@@ -32,11 +32,40 @@ export function extractJsonObject(text: string): Record<string, unknown> | null 
     if (parsed) return parsed;
   }
 
-  // 3. 前后有解释文字：取最外层花括号
+  // 3. 前后有解释文字：从第一个 { 开始做括号配对，取第一个完整的对象。
+  //
+  // 不能简单用 lastIndexOf('}')：模型有时候会输出两个对象
+  // （先给 JSON，再补一段说明），那样会把两段一起切进来，解析必然失败。
   const start = trimmed.indexOf('{');
-  const end = trimmed.lastIndexOf('}');
-  if (start >= 0 && end > start) {
-    return tryParse(trimmed.slice(start, end + 1));
+  if (start >= 0) {
+    const balanced = sliceBalancedObject(trimmed, start);
+    if (balanced) {
+      const parsed = tryParse(balanced);
+      if (parsed) return parsed;
+    }
+  }
+  return null;
+}
+
+/** 从 start 位置的 `{` 起，按括号配对截出第一个完整对象（跳过字符串里的括号） */
+function sliceBalancedObject(text: string, start: number): string | null {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
   }
   return null;
 }
