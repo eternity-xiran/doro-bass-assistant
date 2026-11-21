@@ -28,6 +28,12 @@ import { getCurrentUserId, syncPendingQuietly } from '../../services/cloud';
 import { computeOverall } from '../../services/rhythm-score';
 import { track } from '../../services/telemetry';
 import { ensureMetronomeTrack } from '../../services/recording/metronome-file';
+import { ensureBackingTrack } from '../../services/recording/backing-file';
+
+/** 伴奏根音（音级 0–11，9 = A）。v1 固定 A 调，后续按课程根音取值 */
+const BACKING_ROOT_PC = 9;
+
+
 import { palette, radius, spacing, typography } from '../../constants/theme';
 import type { PracticeDraft, PracticeSessionRecord } from '../../types/bass';
 
@@ -76,6 +82,7 @@ export default function PracticeScreen() {
     let cancelled = false;
     // 换 BPM 时先把旧小节停掉，否则旧节奏还在响、新音轨已经生成，两段会打架
     if (metronomeWantedRef.current) metronome?.pause();
+    if (backingWantedRef.current) backing?.pause();
     void ensureMetronomeTrack(bpm)
       .then((uri) => {
         if (!cancelled) setMetronomeUri(uri);
@@ -93,6 +100,37 @@ export default function PracticeScreen() {
     // 新音轨就绪：如果练习还在进行，从第 1 拍续播
     if (metronomeWantedRef.current) void metronome.seekTo(0).then(() => metronome.play());
   }, [metronome, metronomeUri]);
+
+  /**
+   * 伴奏音轨（根音 + 五度 + 鼓点）。
+   *
+   * 与节拍器并行的第二条循环音轨：节拍器给"拍点"，伴奏给"和声与律动"。
+   * 两者同源——都是预生成一小节交给播放器 loop，所以换 BPM 时一起重建、一起续播，
+   * 不会出现一条新一条旧的错位。
+   */
+  const [backingUri, setBackingUri] = useState<string | null>(null);
+  const backing = useAudioPlayer(backingUri ? { uri: backingUri } : undefined);
+  const backingWantedRef = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (backingWantedRef.current) backing?.pause();
+    void ensureBackingTrack(bpm, BACKING_ROOT_PC)
+      .then((uri) => {
+        if (!cancelled) setBackingUri(uri);
+      })
+      .catch((e: unknown) => console.warn('[practice] 伴奏音轨生成失败', e));
+    return () => {
+      cancelled = true;
+    };
+  }, [bpm]);
+
+  useEffect(() => {
+    if (!backing) return;
+    backing.loop = true;
+    backing.volume = 0.9;
+    if (backingWantedRef.current) void backing.seekTo(0).then(() => backing.play());
+  }, [backing, backingUri]);
   const [starting, setStarting] = useState(false);
   const [micReady, setMicReady] = useState(false);
   /** 麦克风不可用的具体原因：之前是静默降级，用户只看到「不可用」不知道为什么 */
@@ -121,6 +159,8 @@ export default function PracticeScreen() {
     return () => {
       metronomeWantedRef.current = false;
       metronome?.pause();
+      backingWantedRef.current = false;
+      backing?.pause();
       controllerRef.current?.dispose();
       controllerRef.current = null;
       Speech.stop();
@@ -164,12 +204,17 @@ export default function PracticeScreen() {
       void metronome?.seekTo(0);
       metronomeWantedRef.current = true;
       metronome?.play();
+      void backing?.seekTo(0);
+      backingWantedRef.current = true;
+      backing?.play();
       for (let i = 4; i >= 1; i -= 1) {
         // 用户在预备拍期间退出了页面：直接中止，不进入正式练习
         if (abortRef.current) {
           setCountIn(null);
           metronomeWantedRef.current = false;
           metronome?.pause();
+          backingWantedRef.current = false;
+          backing?.pause();
           return;
         }
         setCountIn(i);
@@ -237,6 +282,8 @@ export default function PracticeScreen() {
     setFinishing(true);
     metronomeWantedRef.current = false;
     metronome?.pause();
+    backingWantedRef.current = false;
+    backing?.pause();
     try {
       const ctrl = controllerRef.current;
       const result = ctrl?.stop();
@@ -364,6 +411,8 @@ export default function PracticeScreen() {
     }
     metronomeWantedRef.current = false;
     metronome?.pause();
+    backingWantedRef.current = false;
+    backing?.pause();
     Speech.stop();
     setSnap(null);
     setCountIn(null);
