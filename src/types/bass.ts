@@ -266,6 +266,19 @@ export interface NoteResult {
    *   不是"弹错了"。实时界面标红会让用户以为弹错了音，反而干扰。
    */
   verdict: 'hit' | 'off_pitch' | 'wrong_note' | 'missed';
+  /**
+   * 这一拍识别到的和弦（可选）。
+   *
+   * 与 verdict 是两条独立证据：verdict 由单音检测给出，决定这一拍的成败；
+   * chord 由音级能量模板给出，只说明"这一拍听起来是什么和弦"。
+   * 识别不出（窗太短、噪声、不是和弦）时就是 undefined —— 不写猜测值。
+   */
+  chord?: {
+    name: string;
+    rootPc: number;
+    quality: 'maj' | 'min' | 'power';
+    confidence: number;
+  };
   /** 命中质量档位：持续监听模式下区分完美/不错/偏了；按拍窗口模式不产出 */
   grade?: 'perfect' | 'good' | 'loose';
   /**

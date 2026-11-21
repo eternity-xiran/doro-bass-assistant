@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import {
   CHORD_TOLERANCE,
+  chordMatchesStep,
   isChordStep,
   judgeStep,
   stepChordName,
@@ -185,6 +186,29 @@ check('一拍超过 4 个音被拦', () => {
   };
   const issues = validateStep(big);
   assert.ok(issues.some((i) => i.code === 'too_many_sounds'), JSON.stringify(issues));
+});
+
+/* ---------------- 谱面要求 vs 实际识别 ---------------- */
+
+check('谱面要 Am，识别出 Am → 一致', () => {
+  assert.equal(chordMatchesStep(amStep, 'Am'), true);
+});
+
+check('谱面要 Am，识别出 A5 → 不一致（少了个三度）', () => {
+  assert.equal(chordMatchesStep(amStep, 'A5'), false);
+});
+
+check('大小写与空格不影响比对', () => {
+  assert.equal(chordMatchesStep(amStep, ' am '), true);
+});
+
+check('单音拍不做和弦比对（没有要求就谈不上对错）', () => {
+  assert.equal(chordMatchesStep(A1, 'A'), false);
+});
+
+check('没识别出和弦时返回 false', () => {
+  assert.equal(chordMatchesStep(amStep, null), false);
+  assert.equal(chordMatchesStep(amStep, ''), false);
 });
 
 console.log('');

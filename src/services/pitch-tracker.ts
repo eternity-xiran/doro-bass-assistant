@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAudioStream } from 'expo-audio';
 import type { AudioStreamBuffer } from 'expo-audio';
 import { centsDiff, detectPitch, freqToMidi, midiToName } from '../utils/pitch';
+import { chordName, detectChord } from './chord-detect';
 import { TUNER_TUNING, loadJudgmentMode, loadTuning } from './pitch-tuning';
 import { compareFrame } from './pitch-shadow';
 import type { JudgmentMode, NoteResult } from '../types/bass';
@@ -549,6 +550,16 @@ export function usePitchTracker() {
     const winFrom = startSample + Math.floor((endSample - startSample) * tuning.windowSkipRatio);
     const winTo = Math.min(endSample, winFrom + Math.floor(meta.rate * 0.45));
     const samples = slice(winFrom, winTo);
+
+    /*
+     * 顺手判一次和弦。
+     *
+     * 音频就在手边，不需要为它单独开一条采集链路。两点纪律：
+     *   ① 判不出来就是 undefined —— 窗短于 300ms、静音、不是和弦，都不写猜测值；
+     *   ② 它只作为附加信息挂在结果上，**不参与 verdict**，
+     *      所以单音判定口径一个字都没变。
+     */
+    const chordHit = detectChord(samples, meta.rate);
     const reading = analyzeFrames(samples, meta.rate, {
       frameMs: tuning.frameMs,
       hopRatio: tuning.hopRatio,
@@ -558,7 +569,20 @@ export function usePitchTracker() {
       referenceMidi: spec.expectedMidi,
     });
 
-    if (!reading.voiced || reading.freq == null) return mk(null, null, reading.clarity, 'missed');
+    const withChord = (r: NoteResult): NoteResult =>
+      chordHit
+        ? {
+            ...r,
+            chord: {
+              name: chordName(chordHit),
+              rootPc: chordHit.rootPc,
+              quality: chordHit.quality,
+              confidence: chordHit.confidence,
+            },
+          }
+        : r;
+
+    if (!reading.voiced || reading.freq == null) return withChord(mk(null, null, reading.clarity, 'missed'));
 
     const medianMidi = freqToMidi(reading.freq);
     const rounded = Math.round(medianMidi);
@@ -566,7 +590,7 @@ export function usePitchTracker() {
     const gap = Math.abs(rounded - spec.expectedMidi);
     const verdict: NoteResult['verdict'] =
       gap === 0 && Math.abs(cents) <= tuning.hitCents ? 'hit' : gap === 0 ? 'off_pitch' : 'wrong_note';
-    return mk(rounded, cents, reading.clarity, verdict);
+    return withChord(mk(rounded, cents, reading.clarity, verdict));
   };
 
   /**

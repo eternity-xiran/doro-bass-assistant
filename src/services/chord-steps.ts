@@ -151,3 +151,15 @@ export function validateStep(step: PatternNote): StepIssue[] {
 
   return issues;
 }
+
+/**
+ * 这一拍识别出的和弦名，是否与谱面要求一致。
+ *
+ * 用途：报告里标"这一拍该是 Am，听起来是 Am5"这类差异。
+ * 单音拍（没有 sounds）一律返回 false——没有和弦要求，就谈不上和弦对不对。
+ */
+export function chordMatchesStep(step: PatternNote, detectedName: string | null | undefined): boolean {
+  const want = stepChordName(step);
+  if (!want || !detectedName) return false;
+  return want.toLowerCase() === detectedName.trim().toLowerCase();
+}
