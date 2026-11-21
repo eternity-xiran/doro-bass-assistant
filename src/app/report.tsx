@@ -12,6 +12,7 @@ import { countBad, marksFromNoteResults } from '../services/report-marks';
 import { getPreviousSession, getSession, updateSessionAdvice } from '../services/local-store';
 import { requestPostureReview } from '../services/cloud';
 import { palette, radius, scoreColor, spacing, typography } from '../constants/theme';
+import { explainScore } from '../services/score-explain';
 import type { NoteResult, PostureLogEntry, PracticeIssue, PracticeSessionRecord } from '../types/bass';
 
 const ISSUE_LABEL: Record<PracticeIssue['type'], string> = {
@@ -209,6 +210,34 @@ export default function ReportScreen() {
             </Text>
           </View>
         </Card>
+
+        {/*
+          分数怎么算的：这是用户最容易卡住的地方。
+          文案由 explainScore 生成，而它内部直接调用 computeOverall——
+          说明与算法同源，不会出现页面算一套、解释说另一套。
+          缺测的维度会单独列出，并说明不按 0 分计。
+        */}
+        {(() => {
+          const explained = explainScore({
+            accuracy: record.accuracyScore,
+            rhythm: record.rhythmScore,
+            noteHits: record.noteHits,
+            noteTotal: record.noteTotal,
+          });
+          return (
+            <Card style={{ marginTop: spacing.md }}>
+              <Text style={styles.overallSub}>分数怎么算的</Text>
+              {explained.lines.map((line, idx) => (
+                <Text
+                  key={idx}
+                  style={[styles.overallSub, { marginTop: idx === 0 ? 6 : 4 }]}
+                >
+                  {line}
+                </Text>
+              ))}
+            </Card>
+          );
+        })()}
 
         {/* 和上次比：比分数更能让人感到「在变好」 */}
         {prevLoaded ? (
