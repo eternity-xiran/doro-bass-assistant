@@ -13,30 +13,14 @@
 import { aiChat, extractJsonObject } from '../ai/client';
 import { hasAi } from '../ai/config';
 import { judgeFraming, parseRawFraming, syntheticFraming } from './framing-core';
+// 提示词放在纯模块里：这个文件 import 了 aiChat，测试加载会崩，
+// 提示词留在这里就一条断言都写不了。
+export { FRAMING_PROMPT_VERSION, FRAMING_SYSTEM_PROMPT } from './framing-prompts';
+import { FRAMING_PROMPT_VERSION, FRAMING_SYSTEM_PROMPT } from './framing-prompts';
 import type { FramingResult } from './framing-core';
 
 /** 取景检查只需要看一张图，给 30 秒足够；比正式分析（75 秒）短，用户等得起 */
 const FRAMING_TIMEOUT_MS = 30_000;
-
-export const FRAMING_PROMPT_VERSION = '2026-11-17.1';
-
-export const FRAMING_SYSTEM_PROMPT = `你在帮一位贝斯学习者确认录像机位是否合适。只会看到一张照片。
-
-只判断三件事，不做任何教学评价：
-1. 画面里能不能同时看到两只手（左手在琴颈按弦、右手在琴身拨弦）；
-2. 手在画面里是不是太小——小到看不清手指与琴弦的接触；
-3. 画面是否偏暗、偏糊或被挡住。
-
-严格输出 JSON，不要 Markdown 代码块，不要解释性文字：
-{"bothHands":true,"handSize":"ok","clear":true,"reason":""}
-
-字段规则：
-- bothHands：两只手都能看到填 true；只看到一只、或手不在画面里填 false。
-- handSize："small"（手占画面很小，看不清手指细节）| "ok"（大小合适）| "large"（手几乎占满画面，可能拍不到另一只手）| "unknown"（看不清不好判断）。
-- clear：画面清楚填 true；太暗、太糊、被挡住填 false。
-- reason：一句话说明理由，不超过 15 个汉字；没把握时填 ""。
-
-拿不准就按最保守的判断填，不要猜。`;
 
 /** 拍到的照片 → 结论。永远不抛异常。 */
 export async function checkFraming(base64Jpeg: string): Promise<FramingResult> {

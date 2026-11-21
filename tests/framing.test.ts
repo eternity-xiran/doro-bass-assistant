@@ -7,6 +7,10 @@ import {
   syntheticFraming,
 } from '../src/services/recording/framing-core';
 import type { RawFraming } from '../src/services/recording/framing-core';
+import {
+  FRAMING_PROMPT_VERSION,
+  FRAMING_SYSTEM_PROMPT,
+} from '../src/services/recording/framing-prompts';
 
 let pass = 0;
 let fail = 0;
@@ -128,6 +132,25 @@ check('检查失败 → error，允许继续录', () => {
   assert.equal(r.verdict, 'error');
   assert.equal(shouldWarn(r.verdict), false);
   assert.equal(r.detail, '网络超时');
+});
+
+/* ---------------- 提示词口径（防漂移） ---------------- */
+
+check('提示词给了手宽占画面宽度的量化锚点', () => {
+  // 这三个区间是从实测里定出来的：手宽 12.5% 时关键点稳；
+  // 低于 1/10 就分不清手指与琴弦的接触。
+  assert.ok(FRAMING_SYSTEM_PROMPT.includes('1/10'), '缺少 1/10 下界');
+  assert.ok(FRAMING_SYSTEM_PROMPT.includes('1/3'), '缺少 1/3 上界');
+  assert.ok(FRAMING_SYSTEM_PROMPT.includes('占画面宽度'), '没说明按什么比例估');
+});
+
+check('提示词要求先估比例再填 handSize（而不是凭感觉）', () => {
+  assert.ok(FRAMING_SYSTEM_PROMPT.includes('先估这个比例'), '缺少"先估比例"的顺序要求');
+});
+
+check('提示词版本号已随口径更新', () => {
+  // 改提示词必须改版本号，否则排查"同图两次不同结论"时无法区分口径
+  assert.equal(FRAMING_PROMPT_VERSION, '2026-11-22.1');
 });
 
 check('只有三种结论会拦（no_hands / too_far / unclear）', () => {
