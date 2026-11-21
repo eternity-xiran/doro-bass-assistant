@@ -32,6 +32,7 @@ export type BasslineRejectCode =
   | 'bar_length'
   | 'out_of_range'
   | 'out_of_window'
+  | 'not_in_scale'
   | 'first_beat_not_root'
   | 'no_root';
 
@@ -49,6 +50,13 @@ export type BasslineSpec = {
   startFret?: number;
   /** 把位窗口跨度，默认 7 品（与决策文档 5.3 一致） */
   spanFret?: number;
+  /**
+   * 允许出现的音级（0–11）。不给就不检查。
+   *
+   * 生成侧用它把模型约束在某个音阶里（例如小三度五声音阶），
+   * 比"事后看它跑没跑调"更省事——生成时就框住，校验只负责确认。
+   */
+  allowedPcs?: number[];
 };
 
 /** 输入音符：只认 midi + 可选 beats（模型常把 beats 写进来） */
@@ -136,6 +144,18 @@ export function validateBassline(input: unknown, spec: BasslineSpec): BasslineRe
     // ⑤ 强制补齐 string/fret：缺字段会让练习页与 TAB 静默空白
     notes.push({ midi, name: midiToName(midi), string: pos.string, fret: pos.fret });
     midis.push(midi);
+  }
+
+  // ⑥ 音阶约束（可选）：模型被要求只从允许音级里挑，越界就是它没照做
+  if (spec.allowedPcs && spec.allowedPcs.length > 0) {
+    const allowed = new Set(spec.allowedPcs.map((p) => pcOf(p)));
+    const bad = midis.find((m) => !allowed.has(pcOf(m)));
+    if (bad !== undefined) {
+      return fail(
+        'not_in_scale',
+        `${midiToName(bad)} 不在允许的音级里（${[...allowed].sort((a, b) => a - b).join(', ')}）`,
+      );
+    }
   }
 
   /*
