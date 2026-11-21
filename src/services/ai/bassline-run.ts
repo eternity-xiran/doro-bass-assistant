@@ -35,6 +35,8 @@ export type GenerateInput = {
   chat: ChatFn;
   /** 最多尝试几次（含首次）。默认 2 */
   maxAttempts?: number;
+  /** 自适应的理由，透传进练习页说明 */
+  note?: string;
 };
 
 export type GenerateOutcome = {
@@ -74,7 +76,7 @@ export async function generateBasslineLesson(input: GenerateInput): Promise<Gene
     const picked = pickBassline(reply, spec);
     if (picked.ok) {
       const lesson = registerGeneratedLesson(
-        makeGeneratedLesson({ spec, notes: picked.notes, source: 'ai', rootName }),
+        makeGeneratedLesson({ spec, notes: picked.notes, source: 'ai', rootName, note: input.note }),
       );
       return { lesson, source: 'ai', attempts: attempt };
     }
@@ -89,7 +91,7 @@ export async function generateBasslineLesson(input: GenerateInput): Promise<Gene
     throw new Error(`生成失败且无法兜底（${lastCode}: ${lastMessage}）`);
   }
   const lesson = registerGeneratedLesson(
-    makeGeneratedLesson({ spec, notes, source: 'rule-fallback', rootName }),
+    makeGeneratedLesson({ spec, notes, source: 'rule-fallback', rootName, note: input.note }),
   );
   return {
     lesson,

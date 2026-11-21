@@ -31,6 +31,7 @@ const suites = [
   ['backing', 'backing.test.js'],
   ['bassline-gen', 'bassline-gen.test.js'],
   ['bassline-run', 'bassline-run.test.js'],
+  ['adaptive-spec', 'adaptive-spec.test.js'],
   ['activation', 'activation.test.js'],
   ['lesson-gen', 'lesson-gen.test.js'],
   ['tab-layout', 'tab-layout.test.js'],

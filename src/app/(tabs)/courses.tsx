@@ -12,6 +12,8 @@ import { palette, radius, scoreColor, spacing, typography } from '../../constant
 import type { Lesson, LessonProgress } from '../../types/bass';
 import { aiChat } from '../../services/ai/client';
 import { generateBasslineLesson, rootNameOf } from '../../services/ai/bassline-run';
+import { adaptSpecFromHistory, summarize } from '../../services/adaptive-spec';
+import { listSessions } from '../../services/local-store';
 
 export default function CoursesScreen() {
   const router = useRouter();
@@ -50,10 +52,21 @@ export default function CoursesScreen() {
     setGenerating(true);
     setGenHint(null);
     try {
-      const spec = { rootPc: 9, bars: 1, startFret: 0, spanFret: 7, bpm: 60 };
+      // 先按最近几次练习的表现决定难度：调、把位、长度、速度
+      const recent = await listSessions(12);
+      const adapted = adaptSpecFromHistory(recent);
+      const spec = {
+        rootPc: adapted.rootPc,
+        bars: adapted.bars,
+        startFret: adapted.startFret,
+        spanFret: adapted.spanFret,
+        bpm: adapted.bpm,
+      };
+      setGenHint(`本次：${summarize(adapted)}`);
       const out = await generateBasslineLesson({
         spec,
         rootName: rootNameOf(spec.rootPc),
+        note: adapted.reason.join('；'),
         chat: async ({ system, user }) => {
           const r = await aiChat({ system, userText: user });
           return r.ok ? { ok: true, text: r.text } : { ok: false, error: r.error };

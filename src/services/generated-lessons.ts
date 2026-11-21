@@ -34,6 +34,8 @@ export type MakeLessonInput = {
   source: GeneratedSource;
   rootName: string;
   id?: string;
+  /** 自适应给出的理由，会拼进练习页的说明里，让用户知道为什么这次出这条 */
+  note?: string;
 };
 
 /**
@@ -55,9 +57,14 @@ export function makeGeneratedLesson(input: MakeLessonInput): Lesson {
     id: input.id ?? nextGeneratedId(),
     unitId: 'generated',
     title,
-    summary: fromAi
-      ? '按当前把位临时生成的一条贝斯线，弹完就换，不会重复。'
-      : '模型这次没给出可用的线，退回内置的根音-五度-八度练习，内容仍然有效。',
+    summary: [
+      fromAi
+        ? '按当前把位临时生成的一条贝斯线，弹完就换，不会重复。'
+        : '模型这次没给出可用的线，退回内置的根音-五度-八度练习，内容仍然有效。',
+      input.note ?? '',
+    ]
+      .filter(Boolean)
+      .join(' '),
     points: fromAi
       ? [
           '这条线是临时生成的，同一个入口每次内容都不一样',
