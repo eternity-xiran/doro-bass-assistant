@@ -324,6 +324,18 @@ export interface PatternNote {
   string?: number;
   /** 品位，0 为空弦 */
   fret?: number;
+  /**
+   * 同一拍里**同时**发声的其它音（和弦）。
+   *
+   * 【为什么放在 PatternNote 上，而不是把 pattern 改成二维数组】
+   *   pattern 是被引擎、TAB、练习页、课程数据共同使用的扁平结构。
+   *   改成 `PatternNote[][]` 会同时打断这四处，而且老课程数据全部要迁移。
+   *   用可选字段表达"这一拍还有几个音一起响"：
+   *     · 不写 = 单音，一行代码都不用改（现有 22 组断言照常通过）；
+   *     · 写了 = 这一拍是和弦，由 chord-steps 负责展开与判定。
+   *   代价是"和弦"这个概念分散在两处表达，由 services/chord-steps.ts 统一收口。
+   */
+  sounds?: PatternNote[];
 }
 
 /**
