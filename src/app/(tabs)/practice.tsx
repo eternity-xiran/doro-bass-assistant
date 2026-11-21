@@ -16,7 +16,7 @@ import SafeView from '../../components/SafeView';
 import { Button, Card, Tag } from '../../components/ui';
 import { Icon } from '../../components/icons';
 import { findLesson, pickTodayLesson } from '../../constants/course-data';
-import { PracticeController, loadSettings, type EngineSnapshot } from '../../services/practice-engine';
+import { PracticeController, loadSettings, saveSettings, type EngineSnapshot } from '../../services/practice-engine';
 import { usePitchTracker } from '../../services/pitch-tracker';
 import PitchLiveCurve, { useLiveSamples } from '../../components/PitchLiveCurve';
 import TabStrip from '../../components/TabStrip';
@@ -112,6 +112,10 @@ export default function PracticeScreen() {
   const backing = useAudioPlayer(backingUri ? { uri: backingUri } : undefined);
   const backingWantedRef = useRef(false);
 
+  /** 伴奏开关与音量（持久化到本机设置；老设置缺字段时按"开 / 90%"处理） */
+  const [backingOn, setBackingOn] = useState(settings.backingOn !== false);
+  const [backingVolume, setBackingVolume] = useState(settings.backingVolume ?? 0.9);
+
   useEffect(() => {
     let cancelled = false;
     if (backingWantedRef.current) backing?.pause();
@@ -128,9 +132,15 @@ export default function PracticeScreen() {
   useEffect(() => {
     if (!backing) return;
     backing.loop = true;
-    backing.volume = 0.9;
+    // 关掉伴奏时把音量归零而不是销毁播放器：再次打开时无需重新生成音轨
+    backing.volume = backingOn ? backingVolume : 0;
+    if (!backingOn) {
+      backingWantedRef.current = false;
+      backing.pause();
+      return;
+    }
     if (backingWantedRef.current) void backing.seekTo(0).then(() => backing.play());
-  }, [backing, backingUri]);
+  }, [backing, backingUri, backingOn, backingVolume]);
   const [starting, setStarting] = useState(false);
   const [micReady, setMicReady] = useState(false);
   /** 麦克风不可用的具体原因：之前是静默降级，用户只看到「不可用」不知道为什么 */
@@ -680,6 +690,37 @@ export default function PracticeScreen() {
                   <StepBtn label="−" onPress={() => setBpm((v: number) => Math.max(40, v - 5))} />
                   <Text style={styles.bpmValue}>{bpm}</Text>
                   <StepBtn label="+" onPress={() => setBpm((v: number) => Math.min(180, v + 5))} />
+                </View>
+              </View>
+              <View style={styles.bpmRow}>
+                <Text style={styles.bpmLabel}>伴奏</Text>
+                <View style={styles.bpmCtrl}>
+                  <StepBtn
+                    label={backingOn ? '开' : '关'}
+                    onPress={() => {
+                      const next = !backingOn;
+                      setBackingOn(next);
+                      saveSettings({ ...settings, backingOn: next, backingVolume });
+                      if (!next) {
+                        backingWantedRef.current = false;
+                        backing?.pause();
+                      } else if (snap?.running) {
+                        backingWantedRef.current = true;
+                        void backing?.seekTo(0).then(() => backing?.play());
+                      }
+                    }}
+                  />
+                  <StepBtn
+                    label="音量"
+                    onPress={() => {
+                      // 三档循环：关掉伴奏时也允许先调好，下次打开就生效
+                      const steps = [0.5, 0.75, 1];
+                      const next = steps.find((v) => v > backingVolume + 1e-6) ?? steps[0];
+                      setBackingVolume(next);
+                      saveSettings({ ...settings, backingOn, backingVolume: next });
+                    }}
+                  />
+                  <Text style={styles.bpmValue}>{Math.round(backingVolume * 100)}%</Text>
                 </View>
               </View>
               <Text style={styles.preHint}>

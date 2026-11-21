@@ -383,6 +383,13 @@ export interface UserSettings {
   reminderOn: boolean;
   /** 每日提醒时间（0–23 点整） */
   reminderHour: number;
+  /**
+   * 伴奏开关（根音 + 五度 + 鼓点）。
+   * 可选：老记录里没有这个字段，缺省按"开"处理。
+   */
+  backingOn?: boolean;
+  /** 伴奏音量 0–1；缺省 0.9（与节拍器分开放，避免盖掉咔哒声） */
+  backingVolume?: number;
 }
 
 /**
