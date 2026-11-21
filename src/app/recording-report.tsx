@@ -93,6 +93,8 @@ type Params = {
   analysisError?: string;
   /** '1' = 本地降级报告（无上传、只含音频轨） */
   local?: string;
+  /** 进页后自动定位到的毫秒位置（从练习报告点问题跳过来时用） */
+  atMs?: string;
 };
 
 export default function RecordingReportScreen() {
@@ -303,6 +305,24 @@ export default function RecordingReportScreen() {
       setSeekCheck({ targetMs: clamped, actualMs: actual });
     }, 300);
   }, []);
+
+  /*
+   * 从练习报告跳过来时带一个 atMs，进页直接定位到那一秒。
+   *
+   * 为什么用 setTimeout：播放器在子组件挂载后才可用，立刻 seek 会被丢掉。
+   * 为什么用 ref 守着：这个 effect 依赖 report 与 seekTo，页面内任何重渲染
+   * 都可能再触发；只有第一次该生效，否则用户手动拖进度条会被拽回去。
+   */
+  const initialSeekDoneRef = useRef(false);
+  useEffect(() => {
+    if (initialSeekDoneRef.current) return;
+    const target = Number(pick(params.atMs));
+    if (!Number.isFinite(target) || target <= 0) return;
+    if (!report) return;
+    initialSeekDoneRef.current = true;
+    const id = setTimeout(() => seekTo(target), 500);
+    return () => clearTimeout(id);
+  }, [params.atMs, report, seekTo]);
 
   const togglePlay = useCallback(() => {
     if (isPlaying) {

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import SafeView from '../components/SafeView';
 import { Button, Card, SectionTitle, Tag } from '../components/ui';
@@ -9,6 +9,7 @@ import { ProgressCompare } from '../components/ProgressCompare';
 import TabStrip from '../components/TabStrip';
 import { ALL_LESSONS, findLesson } from '../constants/course-data';
 import { countBad, marksFromNoteResults } from '../services/report-marks';
+import { getLocalReport } from '../services/recording/local-report-store';
 import { getPreviousSession, getSession, updateSessionAdvice } from '../services/local-store';
 import { requestPostureReview } from '../services/cloud';
 import { palette, radius, scoreColor, spacing, typography } from '../constants/theme';
@@ -65,7 +66,20 @@ const GRADE_LABEL: Record<NonNullable<NoteResult['grade']>, string> = {
 
 export default function ReportScreen() {
   const router = useRouter();
+
   const params = useLocalSearchParams<{ id?: string }>();
+
+  /*
+   * 这次练习有没有配套录像。
+   *
+   * 只有存在录像时，"点问题跳到那一秒"才有意义；没有录像就不给入口，
+   * 免得点了跳到空页面。查本地报告而不是走网络：录制完成就写进缓存，
+   * 离线也判断得出来。
+   */
+  const jumpableSessionId = useMemo(
+    () => (params.id && getLocalReport(params.id) ? params.id : null),
+    [params.id],
+  );
   const [record, setRecord] = useState<PracticeSessionRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [adviceLoading, setAdviceLoading] = useState(false);
@@ -344,7 +358,7 @@ export default function ReportScreen() {
             <Card style={styles.noteList}>
               <View style={styles.noteHeadRow}>
                 <Text style={[styles.noteHead, { width: 42 }]}>目标</Text>
-                <Text style={[styles.noteHead, { flex: 1 }]}>听到</Text>
+                <Text style={[styles.noteHead, { flex: 1 }]}>听到（·后者为和弦）</Text>
                 <Text style={[styles.noteHead, { width: 58, textAlign: 'right' }]}>偏差</Text>
                 <Text style={[styles.noteHead, { width: 52, textAlign: 'right' }]}>判定</Text>
               </View>
@@ -354,6 +368,8 @@ export default function ReportScreen() {
                   <Text style={[styles.noteCell, { flex: 1 }]}>
                     {n.detectedName ?? '未检出'}
                     {n.detectedMidi != null && n.detectedMidi !== n.expectedMidi ? ` · 差${n.detectedMidi - n.expectedMidi}半音` : ''}
+                    {/* 这一拍识别出的和弦。置信度偏低时加问号，避免说得太满 */}
+                    {n.chord ? ` · ${n.chord.name}${n.chord.confidence < 0.8 ? '?' : ''}` : ''}
                   </Text>
                   <Text style={[styles.noteCell, { width: 58, textAlign: 'right' }]}>
                     {n.cents == null ? '--' : `${n.cents > 0 ? '+' : ''}${n.cents}`}
@@ -426,7 +442,21 @@ export default function ReportScreen() {
         ) : (
           <Card style={styles.timeline}>
             {record.issues.slice(0, 20).map((issue, idx) => (
-              <View key={`${issue.t}-${idx}`} style={styles.timelineItem}>
+              <Pressable
+                key={`${issue.t}-${idx}`}
+                style={styles.timelineItem}
+                disabled={!jumpableSessionId}
+                onPress={() => {
+                  if (!jumpableSessionId) return;
+                  router.push({
+                    pathname: '/recording-report',
+                    params: {
+                      sessionId: jumpableSessionId,
+                      atMs: String(Math.round(issue.t * 1000)),
+                    },
+                  });
+                }}
+              >
                 <View style={styles.timelineLeft}>
                   <Text style={styles.timelineTime}>{formatTime(issue.t)}</Text>
                   <View style={[styles.timelineDot, issue.severity === 'major' ? styles.dotMajor : styles.dotMinor]} />
@@ -448,7 +478,10 @@ export default function ReportScreen() {
                   </View>
                   <Text style={styles.timelineLabel}>{issue.label}</Text>
                 </View>
-              </View>
+                {jumpableSessionId ? (
+                  <Text style={styles.timelineSeverity}>看录像 ›</Text>
+                ) : null}
+              </Pressable>
             ))}
           </Card>
         )}
