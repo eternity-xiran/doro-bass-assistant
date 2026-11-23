@@ -22,6 +22,7 @@ import { TimelineTracks } from '../components/recording/TimelineTracks';
 import { VideoStage } from '../components/recording/VideoStage';
 import type { VideoStageHandle } from '../components/recording/VideoStage';
 import { buildMockReport } from '../services/recording/mock-report';
+import { emptyPostureCopy, remedyFor } from '../services/recording/remedy';
 import { buildEmptyReport } from '../services/recording/empty-report';
 import { getLocalReport } from '../services/recording/local-report-store';
 import { POSTURE_LABEL_TEXT, POSTURE_PART_TEXT, describePostureEvidence, isFrameIssue } from '../services/recording/posture-labels';
@@ -481,7 +482,19 @@ export default function RecordingReportScreen() {
           <Card style={styles.noticeCard}>
             <Text style={styles.noticeTitle}>这次没有完整的分析结果</Text>
             <Text style={styles.noticeText}>{reportIssue}</Text>
-            <Text style={styles.noticeText}>两条轨是空的，不代表没有问题，只代表这次没判出来。</Text>
+            {(() => {
+              const copy = emptyPostureCopy({
+                frameCount: frames.length,
+                audioEventCount: visibleAudio.length,
+              });
+              return (
+                <>
+                  <Text style={styles.noticeText}>为什么空：{copy.why}</Text>
+                  <Text style={styles.noticeText}>仍然可信：{copy.stillTrustworthy}</Text>
+                  <Text style={styles.noticeText}>{copy.nextTime}</Text>
+                </>
+              );
+            })()}
             <View style={styles.rowGap}>
               {jobId ? <Button label="重新读取" small onPress={retryReport} /> : null}
               <Button label="回到录制页重录" variant="secondary" small onPress={() => router.replace('/recording')} />

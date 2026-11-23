@@ -28,6 +28,7 @@ const suites = [
   ['telemetry', 'telemetry.test.js'],
   ['framing', 'framing.test.js'],
   ['bassline', 'bassline.test.js'],
+  ['remedy', 'remedy.test.js'],
   ['backing', 'backing.test.js'],
   ['bassline-gen', 'bassline-gen.test.js'],
   ['bassline-run', 'bassline-run.test.js'],

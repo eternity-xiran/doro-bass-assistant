@@ -21,6 +21,8 @@ export type EventCardProps = {
   confidenceLabel?: string;
   unclear?: boolean;
   unclearReason?: string;
+  /** 「没测到」时要给出的下一步动作。有 unclear 就必须有它（见 tests/remedy.test.ts） */
+  remedy?: string;
   thumbnailUrl?: string;
   drill?: Drill;
   /** 这一条已经完整练过几遍（来自报告页的练习循环） */
@@ -33,7 +35,7 @@ export type EventCardProps = {
 };
 
 export function EventCard(props: EventCardProps) {
-  const { kind, kindLabel, timeLabel, title, detail, confidence, confidenceLabel, unclear, unclearReason, thumbnailUrl, drill } = props;
+  const { kind, kindLabel, timeLabel, title, detail, confidence, confidenceLabel, unclear, unclearReason, remedy, thumbnailUrl, drill } = props;
   const tint = kind === 'audio' ? palette.amber : palette.info;
 
   return (
@@ -89,6 +91,12 @@ export function EventCard(props: EventCardProps) {
 }
 
 const styles = StyleSheet.create({
+  remedyText: {
+    ...typography.caption,
+    color: palette.lime,
+    lineHeight: 17,
+    marginTop: 2,
+  },
   card: {
     backgroundColor: palette.bgCard,
     borderRadius: radius.lg,
