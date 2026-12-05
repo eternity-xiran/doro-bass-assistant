@@ -91,6 +91,8 @@
     "prebuild:android": "expo prebuild --platform android --clean --no-install",
     "typecheck": "tsc --noEmit",
     "test": "node tests/run-all.mjs",
-    "export:web": "expo export --platform web"
+    "export:web": "expo export --platform web",
+    "test:golden": "node tools/build-golden/tools/golden.js",
+    "test:golden:update": "node tools/build-golden/tools/golden.js --update"
   }
 }

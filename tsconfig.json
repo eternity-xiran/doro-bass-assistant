@@ -25,6 +25,7 @@
     "dist",
     "skills",
     "tmp",
-    "tests"
+    "tests",
+    "tools"
   ]
 }
