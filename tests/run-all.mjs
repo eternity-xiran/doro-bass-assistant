@@ -36,6 +36,7 @@ const suites = [
   ['chord-detect', 'chord-detect.test.js'],
   ['chord-steps', 'chord-steps.test.js'],
   ['score-explain', 'score-explain.test.js'],
+  ['pitch-octave', 'pitch-octave.test.js'],
   ['activation', 'activation.test.js'],
   ['lesson-gen', 'lesson-gen.test.js'],
   ['tab-layout', 'tab-layout.test.js'],

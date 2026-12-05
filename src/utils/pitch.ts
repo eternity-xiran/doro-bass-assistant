@@ -145,6 +145,27 @@ export type DetectOptions = {
   hintHz?: number;
   /** 允许偏离提示音多少音分，默认 300（大三度） */
   toleranceCents?: number;
+  /**
+   * 只用于**八度折叠**的参考频率（通常是当前目标音）。
+   *
+   * 【与 hintHz 的区别】hintHz 会收窄搜索范围，代价是用户弹偏三个半音以上时
+   * 直接搜不到（本该判"错音"却变成"没弹"）。octaveHintHz 不影响搜索，
+   * 只在结果出来后做一次判断：如果检出频率与参考差接近一个八度，
+   * 取更接近参考的那个八度。
+   *
+   * 【为什么需要】低音区短窗 + 二次谐波强时，基频周期可能超出 lag 上限，
+   * 能测到的只剩半个周期，YIN 会如实报出高八度——信号上没错，音乐上是错的音。
+   * 练习场景里我们本来就知道该弹哪个音，这个信息不用白不用。
+   *
+   * 【⚠️ 尚未接入判定，原因是一个真正的歧义】
+   * 用户"把音弹到了另一个八度"与"检测器翻了八度"，在单帧数据上无法区分：
+   * 两者都表现为检出频率与目标差约 1200 音分。若自动折回，用户真弹错八度
+   * 也会被判成命中；若不折，短窗下的正确演奏会被判成错音。
+   * 论文用神经后验 + 时序解码（Viterbi）来消解这个歧义，我们没有那个模型。
+   * 所以先只提供能力与断言，等真实录音基线出来、并用"前几拍音高"做时序约束
+   * 之后再决定接法（例如折回但把 verdict 降级为 off_pitch，而不是直接算 hit）。
+   */
+  octaveHintHz?: number;
 };
 
 /**
@@ -176,8 +197,14 @@ export function detectPitch(
    * 这个恒定偏移不携带音高信息，却会让自相关算出一堆"假重合"，
    * 所以先把均值减掉。
    */
+  /*
+   * ⚠️ 这里必须用降采样后的 src 求均值。
+   * 早先写成 `frame[i]`（原始帧）却配上 `size`（降采样后的长度），
+   * 实际只算了原始帧前 1/k 段的均值——对平稳信号影响小，
+   * 对拨弦音那种前后包络差很大的信号会把整体拉偏。
+   */
   let mean = 0;
-  for (let i = 0; i < size; i++) mean += frame[i];
+  for (let i = 0; i < size; i++) mean += src[i];
   mean /= size;
 
   const buf = new Float32Array(size);
@@ -306,6 +333,7 @@ export function detectPitch(
     const d = Math.sqrt(na * nb);
     return d > 1e-9 ? c / d : 0;
   };
+  let freq: number;
   if (lag > minLag && lag < maxLag) {
     const a = corrAt(lag - 1);
     const b = bestCorr;
@@ -314,11 +342,46 @@ export function detectPitch(
     const shift = Math.abs(denom) > 1e-9 ? (0.5 * (a - c)) / denom : 0;
     // 夹在 ±0.5 之间：插值只应该在"相邻两个整数点之间"微调，超出说明拟合不可信
     const refinedLag = lag + Math.max(-0.5, Math.min(0.5, shift));
-    return { freq: sr / refinedLag, clarity: bestCorr };
+    freq = sr / refinedLag;
+  } else {
+    // 落在扫描边界上时无法插值（没有左右邻居），只能用整数 lag
+    freq = sr / lag;
   }
 
-  // 落在扫描边界上时无法插值（没有左右邻居），只能用整数 lag
-  return { freq: sr / lag, clarity: bestCorr };
+  return { freq: foldOctaveToward(freq, opts.octaveHintHz, minFreq, maxFreq), clarity: bestCorr };
+}
+
+/**
+ * 八度折叠：把检出频率往参考音靠一个八度，前提是明显更接近。
+ *
+ * 判据用音分。只在两种情况下换：
+ *   ① 原值离参考超过 600 音分（差一个八度以上，已经不像同一个音）；
+ *   ② 折叠后的值离参考更近，且近出至少 200 音分——留出余量，
+ *      避免把本来正确的 ±100 音分内的结果无谓地翻掉。
+ * 折叠后的值必须仍落在 [minFreq, maxFreq] 内，否则不换。
+ */
+function foldOctaveToward(
+  freq: number,
+  hintHz: number | undefined,
+  minFreq: number,
+  maxFreq: number,
+): number {
+  if (!hintHz || hintHz <= 0 || !Number.isFinite(freq) || freq <= 0) return freq;
+  const centsTo = (f: number): number => Math.abs(1200 * Math.log2(f / hintHz));
+  const current = centsTo(freq);
+  if (current <= 600) return freq;
+
+  let best = freq;
+  let bestCents = current;
+  for (const cand of [freq / 2, freq * 2]) {
+    if (cand < minFreq || cand > maxFreq) continue;
+    const c = centsTo(cand);
+    if (c < bestCents - 200) {
+      best = cand;
+      bestCents = c;
+    }
+  }
+  return best;
 }
 
 /*
