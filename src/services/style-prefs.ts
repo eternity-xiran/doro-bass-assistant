@@ -133,6 +133,15 @@ export const STYLE_MIN_HIT_RATE = 0.7;
  */
 export const STYLE_MIN_MAIN_RATIO = 0.7;
 
+/**
+ * 没练熟却仍要按风格练时，速度的上限。
+ *
+ * 门槛只劝不拦：用户选了就照他的意思生成。但**不能让风格变成加难度的理由**——
+ * 所以未就绪时把长度压回 1 小节、速度压到这个上限以内。
+ * 这样"想试试风格"不会变成"被迫弹更快更难"。
+ */
+export const STYLE_UNREADY_BPM_CAP = 70;
+
 export type StyleReadiness = {
   ready: boolean;
   /** 给界面看的一句话：为什么现在还不能偏向 */

@@ -15,7 +15,7 @@ import { generateBasslineLesson, rootNameOf } from '../../services/ai/bassline-r
 import { adaptSpecFromHistory, summarize } from '../../services/adaptive-spec';
 import { listSessions } from '../../services/local-store';
 import { loadSettings } from '../../services/practice-engine';
-import { styleNameOf, styleReadiness } from '../../services/style-prefs';
+import { STYLE_UNREADY_BPM_CAP, styleNameOf, styleReadiness } from '../../services/style-prefs';
 
 export default function CoursesScreen() {
   const router = useRouter();
@@ -88,20 +88,23 @@ export default function CoursesScreen() {
         doneMainLessons: doneMain,
         totalMainLessons: totalMain,
       });
-      const applyStyle = readiness.ready;
+      /*
+       * 门槛只劝不拦：用户选过风格就照做，**不阻止**。
+       * 但未就绪时把长度与速度压住——不能让"想试试风格"变成被迫弹更快更难。
+       */
       const spec = {
         rootPc: adapted.rootPc,
-        bars: adapted.bars,
         startFret: adapted.startFret,
         spanFret: adapted.spanFret,
-        bpm: adapted.bpm,
-        style: applyStyle ? wanted ?? undefined : undefined,
+        bars: readiness.ready ? adapted.bars : Math.min(adapted.bars, 1),
+        bpm: readiness.ready ? adapted.bpm : Math.min(adapted.bpm, STYLE_UNREADY_BPM_CAP),
+        style: wanted ?? undefined,
       };
       const pct = Math.round(adapted.hitRate * 100);
       setGenHint(
-        wanted && !applyStyle
-          ? `本次：${summarize(adapted)}｜本次不偏向风格：${readiness.reason}`
-          : applyStyle
+        wanted && !readiness.ready
+          ? `本次：${summarize(adapted)}｜按「${styleNameOf(wanted)}」偏向，但提醒：${readiness.reason}。已把长度与速度压住，练着吃力就回到「不限」`
+          : wanted
             ? `本次：${summarize(adapted)}｜${styleNameOf(wanted)}倾向（命中率 ${pct}%）`
             : `本次：${summarize(adapted)}`,
       );

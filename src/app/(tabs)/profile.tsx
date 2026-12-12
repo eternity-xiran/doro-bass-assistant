@@ -20,7 +20,7 @@ import { track } from '../../services/telemetry';
 import { ALL_LESSONS } from '../../constants/course-data';
 import { palette, radius, scoreColor, spacing, typography } from '../../constants/theme';
 import type { AlertLevel, LearningStyle, LessonProgress, PracticeSessionRecord, UserSettings } from '../../types/bass';
-import { STYLE_PROFILES, styleNameOf, STYLE_MIN_HIT_RATE } from '../../services/style-prefs';
+import { STYLE_PROFILES, styleNameOf, STYLE_MIN_HIT_RATE, STYLE_MIN_MAIN_RATIO, styleReadiness } from '../../services/style-prefs';
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -342,8 +342,20 @@ export default function ProfileScreen() {
                 {STYLE_PROFILES.find((x) => x.id === justPicked)?.oneLiner}
               </Text>
               <Text style={styles.settingHint}>
-                接下来 AI 生成的练习会朝它偏一点。想更系统地学，可以等「跟着 App 学」——
-                这一项要等风格课程做完（教材内容还在整理，没核实的不上）。
+                {(() => {
+                  const done = progress.filter((p) => p.status === 'mastered').length;
+                  const r = styleReadiness({
+                    style: justPicked,
+                    hitRate: 1,
+                    doneMainLessons: done,
+                    totalMainLessons: ALL_LESSONS.length,
+                  });
+                  return r.ready
+                    ? '接下来 AI 生成的练习会朝它偏一点。想更系统地学，可以等「跟着 App 学」——这一项等风格课程做完。'
+                    : `先说一句实话：${r.reason}。教材把风格课放在最后教，不是没有道理——`
+                      + '底子没稳就追风格，容易把动作练歪。**你也可以现在就试**，'
+                      + '生成时会把长度和速度压住；觉得吃力就换回「不限」。';
+                })()}
               </Text>
               <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
                 <Button small label="先去练一条试试" variant="secondary" onPress={() => router.push('/practice')} />
