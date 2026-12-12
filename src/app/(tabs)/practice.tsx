@@ -31,8 +31,23 @@ import { track } from '../../services/telemetry';
 import { ensureMetronomeTrack } from '../../services/recording/metronome-file';
 import { ensureBackingTrack } from '../../services/recording/backing-file';
 
-/** 伴奏根音（音级 0–11，9 = A）。v1 固定 A 调，后续按课程根音取值 */
-const BACKING_ROOT_PC = 9;
+/**
+ * 伴奏根音：优先用课程声明的 keyPc，其次用第一个音的音级，最后退回 A。
+ *
+ * 【为什么不能写死】伴奏是根音 + 五度生成的。课程表现在有 C/G/F/a/e/d 六个调，
+ * 若伴奏永远在 A 调，用户弹 C 调音阶时听到的是 A 的底——音准判定不受影响，
+ * 但听起来完全不对，比没有伴奏更糟。
+ */
+const DEFAULT_BACKING_ROOT_PC = 9;
+
+function backingRootFor(lesson: { keyPc?: number; pattern: { midi: number }[] } | null): number {
+  if (lesson) {
+    if (typeof lesson.keyPc === 'number') return lesson.keyPc;
+    const first = lesson.pattern[0];
+    if (first) return ((first.midi % 12) + 12) % 12;
+  }
+  return DEFAULT_BACKING_ROOT_PC;
+}
 
 
 import { palette, radius, spacing, typography } from '../../constants/theme';
@@ -119,13 +134,15 @@ export default function PracticeScreen() {
   const backingWantedRef = useRef(false);
 
   /** 伴奏开关与音量（持久化到本机设置；老设置缺字段时按"开 / 90%"处理） */
+  /** 这次练习该用哪个调的伴奏（课程声明优先，其次第一个音的音级） */
+  const backingRootPc = useMemo(() => backingRootFor(lesson), [lesson]);
   const [backingOn, setBackingOn] = useState(settings.backingOn !== false);
   const [backingVolume, setBackingVolume] = useState(settings.backingVolume ?? 0.9);
 
   useEffect(() => {
     let cancelled = false;
     if (backingWantedRef.current) backing?.pause();
-    void ensureBackingTrack(bpm, BACKING_ROOT_PC)
+    void ensureBackingTrack(bpm, backingRootPc)
       .then((uri) => {
         if (!cancelled) setBackingUri(uri);
       })
@@ -133,7 +150,7 @@ export default function PracticeScreen() {
     return () => {
       cancelled = true;
     };
-  }, [bpm]);
+  }, [bpm, backingRootPc]);
 
   useEffect(() => {
     if (!backing) return;

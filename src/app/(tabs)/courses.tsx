@@ -40,37 +40,32 @@ export default function CoursesScreen() {
   const totalLessons = useMemo(() => COURSE_UNITS.reduce((s, u) => s + u.lessons.length, 0), []);
 
   /*
-   * 按阶段统计进度。
+   * 六阶段路径的数据。
    *
-   * 【为什么要在课程页放这个】课程表现在有 73 节，平铺下来用户看不出
-   * 「我在哪、下一步练什么」——这正是当初要重做路径视图的原因。
-   * 完整的时间线视图改动大，先做一条只读的阶段条：
-   * 每段显示 完成/总数，让位置感先回来。
-   *
-   * 风格分支（track === 'style'）单独一段、不计入主线比例——
-   * 这是产品原则：练风格不该拖慢主线，也不该被主线卡住。
+   * 课程表里现在混着两种课：带 stage 的（教材补课）与早期的（u1–u8、gen-basics）。
+   * 前者按阶段排成时间线，后者统一收在「早期课程」里——
+   * 硬给老课编阶段会假装我们知道它属于哪一段，不如如实标出来。
    */
-  const stageStats = useMemo(() => {
-    const main = COURSE_UNITS.flatMap((u) => u.lessons).filter((l) => l.track !== 'style');
-    const style = COURSE_UNITS.flatMap((u) => u.lessons).filter((l) => l.track === 'style');
-    const names = ['上手', '一把位', '调性网格', '节奏型', '把位扩展', '曲目'];
-    const rows = names.map((name, stage) => {
-      const list = main.filter((l) => l.stage === stage);
-      const done = list.filter((l) => progress.get(l.id)?.status === 'mastered').length;
-      return { stage, name, done, total: list.length };
+  const pathSections = useMemo(() => {
+    const names: Array<{ name: string; blurb: string }> = [
+      { name: '上手', blurb: '持琴、调音、拨弦，先把琴拿稳' },
+      { name: '一把位骨架', blurb: '第一把位（0–4 品）把音阶与根音走通' },
+      { name: '调性网格', blurb: '每个调四件套，一个调练完再换下一个' },
+      { name: '节奏型', blurb: '从四分到八分、十六分' },
+      { name: '把位扩展', blurb: '换到 5 品以上，换把不断音' },
+      { name: '曲目与走低音', blurb: '整曲、走低音、风格低音型' },
+    ];
+    const all = COURSE_UNITS.flatMap((u) => u.lessons);
+    const sections = names.map((meta, stage) => {
+      const lessons = all.filter((l) => l.stage === stage && l.track !== 'style');
+      const done = lessons.filter((l) => progress.get(l.id)?.status === 'mastered').length;
+      return { stage, ...meta, lessons, done, total: lessons.length };
     });
-    const styleDone = style.filter((l) => progress.get(l.id)?.status === 'mastered').length;
-    const unclassified = main.filter((l) => typeof l.stage !== 'number').length;
-    return { rows, style: { done: styleDone, total: style.length }, unclassified };
+    const styleLessons = all.filter((l) => l.track === 'style');
+    const legacyUnits = COURSE_UNITS.filter((u) => u.lessons.every((l) => typeof l.stage !== 'number'));
+    return { sections, styleLessons, legacyUnits };
   }, [progress]);
 
-  /**
-   * 临时生成一条练习。
-   *
-   * 为什么不进课程表：生成内容是一次性的，塞进静态表会让"已掌握/进度"统计失真。
-   * 走内存注册表，练完就失效，界面也不会把它算进课程总数。
-   * 模型失败时自动退回规则练习，并在提示里如实说明来源——不假装是 AI 生成的。
-   */
   const [generating, setGenerating] = useState(false);
   const [genHint, setGenHint] = useState<string | null>(null);
 
@@ -164,59 +159,6 @@ export default function CoursesScreen() {
           <View style={[styles.progressFill, { width: `${Math.round((doneCount / totalLessons) * 100)}%` }]} />
         </View>
 
-        {/* 阶段条：只读，告诉用户现在在哪一段 */}
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: spacing.sm, marginBottom: spacing.md }}>
-          {stageStats.rows.map((r) => {
-            const active = r.total > 0 && r.done < r.total && stageStats.rows
-              .filter((x) => x.stage < r.stage)
-              .every((x) => x.total === 0 || x.done === x.total);
-            const finished = r.total > 0 && r.done === r.total;
-            return (
-              <View
-                key={r.stage}
-                style={{
-                  paddingHorizontal: 8,
-                  paddingVertical: 4,
-                  borderRadius: radius.sm,
-                  borderWidth: 1,
-                  borderColor: finished ? palette.lime : active ? palette.amber : 'rgba(244,239,230,0.15)',
-                  backgroundColor: active ? 'rgba(240,168,49,0.12)' : 'transparent',
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: finished ? palette.lime : active ? palette.amber : palette.textDim,
-                  }}
-                >
-                  {finished ? '✓ ' : active ? '▸ ' : ''}
-                  {r.name} {r.done}/{r.total}
-                </Text>
-              </View>
-            );
-          })}
-          {stageStats.style.total > 0 ? (
-            <View
-              style={{
-                paddingHorizontal: 8,
-                paddingVertical: 4,
-                borderRadius: radius.sm,
-                borderWidth: 1,
-                borderColor: 'rgba(244,239,230,0.15)',
-              }}
-            >
-              <Text style={{ fontSize: 11, color: palette.textDim }}>
-                风格分支 {stageStats.style.done}/{stageStats.style.total}
-              </Text>
-            </View>
-          ) : null}
-        </View>
-        {stageStats.unclassified > 0 ? (
-          <Text style={{ color: palette.textDim, fontSize: 11, marginTop: -spacing.sm, marginBottom: spacing.md }}>
-            另有 {stageStats.unclassified} 节早期课程尚未归入阶段
-          </Text>
-        ) : null}
-
         <Pressable onPress={onGenerate} disabled={generating} style={{ marginBottom: spacing.md }}>
           <Card>
             <Text style={{ color: palette.amber, fontWeight: '700', marginBottom: 4 }}>
@@ -228,7 +170,75 @@ export default function CoursesScreen() {
           </Card>
         </Pressable>
 
-        {COURSE_UNITS.map((unit, unitIndex) => (
+        {/* 六阶段路径：带 stage 的课按顺序排 */}
+        {pathSections.sections.filter((sec) => sec.total > 0).map((sec) => (
+          <View key={sec.stage} style={styles.unitBlock}>
+            <View style={styles.unitHeader}>
+              <View style={styles.unitBadge}>
+                <Text style={styles.unitBadgeText}>{sec.stage}</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.unitTitle}>{sec.name}</Text>
+                <Text style={styles.unitDesc}>
+                  {sec.blurb}（{sec.done}/{sec.total} 完成）
+                </Text>
+              </View>
+            </View>
+            {sec.lessons.map((lesson, lessonIndex) => (
+                <LessonRow
+                  key={lesson.id}
+                  lesson={lesson}
+                  index={lessonIndex}
+                  progressItem={progress.get(lesson.id)}
+                  expanded={expandedId === lesson.id}
+                  onToggle={() => setExpandedId(expandedId === lesson.id ? null : lesson.id)}
+                  onStart={() => router.push({ pathname: '/practice', params: { lessonId: lesson.id } })}
+                />
+              ))}
+          </View>
+        ))}
+
+        {/* 风格分支：不计入主线进度 */}
+        {pathSections.styleLessons.length > 0 ? (
+          <View style={styles.unitBlock}>
+            <View style={styles.unitHeader}>
+              <View style={styles.unitBadge}>
+                <Text style={styles.unitBadgeText}>风</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.unitTitle}>风格分支</Text>
+                <Text style={styles.unitDesc}>
+                  了解性内容，不计入主线进度；想学再练，不影响解锁
+                </Text>
+              </View>
+            </View>
+            {pathSections.styleLessons.map((lesson, lessonIndex) => (
+              <LessonRow
+                key={lesson.id}
+                lesson={lesson}
+                index={lessonIndex}
+                progressItem={progress.get(lesson.id)}
+                expanded={expandedId === lesson.id}
+                onToggle={() => setExpandedId(expandedId === lesson.id ? null : lesson.id)}
+                onStart={() => router.push({ pathname: '/practice', params: { lessonId: lesson.id } })}
+              />
+            ))}
+          </View>
+        ) : null}
+
+        {(() => {
+          const empty = pathSections.sections.filter((sec) => sec.total === 0);
+          if (empty.length === 0) return null;
+          return (
+            <Text style={{ color: palette.textDim, fontSize: 11, marginBottom: spacing.sm }}>
+              阶段 {empty.map((x) => x.stage).join('、')} 的内容目前都在下面的「早期课程」里，尚未逐条归类。
+            </Text>
+          );
+        })()}
+        <Text style={[styles.subTitle, { marginTop: spacing.md }]}>
+          早期课程（尚未归入阶段）
+        </Text>
+        {pathSections.legacyUnits.map((unit, unitIndex) => (
           <View key={unit.id} style={styles.unitBlock}>
             <View style={styles.unitHeader}>
               <View style={styles.unitBadge}>
