@@ -41,6 +41,8 @@ const suites = [
   ['lesson-octave', 'lesson-octave.test.js'],
   ['path-lessons', 'path-lessons.test.js'],
   ['rhythm-grid', 'rhythm-grid.test.js'],
+  ['onset-detect', 'onset-detect.test.js'],
+  ['rhythm-run', 'rhythm-run.test.js'],
   ['activation', 'activation.test.js'],
   ['lesson-gen', 'lesson-gen.test.js'],
   ['tab-layout', 'tab-layout.test.js'],
