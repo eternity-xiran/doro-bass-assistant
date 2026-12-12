@@ -150,7 +150,7 @@ export default function PracticeScreen() {
   const [starting, setStarting] = useState(false);
   const [micReady, setMicReady] = useState(false);
   /** 麦克风不可用的具体原因：之前是静默降级，用户只看到「不可用」不知道为什么 */
-  const [micIssue, setMicIssue] = useState<'permission' | 'start_failed' | null>(null);
+  const [micIssue, setMicIssue] = useState<'permission' | 'start_failed' | 'no_frames' | null>(null);
   /** 预备拍剩余拍数；null = 不在预备拍阶段 */
   const [countIn, setCountIn] = useState<number | null>(null);
   // 让 blur 回调能读到最新值（state 在闭包里会过期）
@@ -183,15 +183,31 @@ export default function PracticeScreen() {
     };
   }, []);
 
-  const ensureMic = useCallback(async () => {
-    if (micReady) return;
+  /**
+   * 申请麦克风权限并配置音频模式，**返回这次到底能不能用**。
+   *
+   * 【为什么必须返回值】原来只 `setMicReady(...)`，而 `beginPractice` 里
+   * `await ensureMic()` 之后读的是闭包中的 `micReady`——那是本次渲染时的旧值，
+   * 首次进入永远是 false。结果是第一次点「开始」时：
+   *   · tracker.start() 不执行 → 没有音频输入，一个音也不判；
+   *   · 录音不启动；
+   *   · 连「麦克风不可用」的提示卡都不会出现（它也在同一个 if 里）。
+   * 用户看到的就是「节拍器在响、倒计时在走，但完全没反应」。
+   * 第二次点才对——因为状态更新后组件重渲染、闭包拿到新值。
+   * 状态更新是异步的，这类"读完状态马上用"的写法必须改成用返回值。
+   */
+  const ensureMic = useCallback(async (): Promise<boolean> => {
+    if (micReady) return true;
     try {
       const status = await requestRecordingPermissionsAsync();
       await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true });
       setMicReady(status.granted);
       setMicIssue(status.granted ? null : 'permission');
+      return status.granted;
     } catch (e) {
       console.warn('[practice] 麦克风准备失败，将退回跟拍估算', e);
+      setMicIssue('start_failed');
+      return false;
     }
   }, [micReady]);
 
@@ -203,7 +219,8 @@ export default function PracticeScreen() {
     finishedRef.current = false;
     setStarting(true);
     try {
-      await ensureMic();
+      // 用返回值判断，别用闭包里的 micReady（那是上一次渲染的值）
+      const micOk = await ensureMic();
 
       /*
        4 拍预备拍（正好一小节 4/4）。
@@ -247,18 +264,35 @@ export default function PracticeScreen() {
       controllerRef.current = ctrl;
       ctrl.subscribe(setSnap);
       // 启动实时 PCM 采集；失败则引擎自动退回跟拍估算口径
-      if (micReady) {
+      if (micOk) {
         const ok = await trackerRef.current.start();
         // 麦克风起不来会退回跟拍口径，准确率会掉——这条能解释「分数为什么低」
         if (!ok) track('error', { where: 'mic', code: 'start_failed' });
         if (!ok) setMicIssue('start_failed');
         ctrl.markPitchListening(ok);
         trackerRef.current.reset();
+
+        /*
+         * 启动后再确认一次"真有数据进来"。
+         *
+         * start() 成功只代表底层流起来：某些机型上流能开、回调却一帧都不来，
+         * 这时所有音都会被判成 missed，界面上看不出任何异常——用户只会觉得
+         * "它不工作"。1.5 秒内样本数仍是 0，就明确告诉他问题出在采集层。
+         */
+        if (ok) {
+          const probe = trackerRef.current;
+          setTimeout(() => {
+            if (probe.capturedSamples() === 0) {
+              setMicIssue('no_frames');
+              track('error', { where: 'mic', code: 'no_frames' });
+            }
+          }, 1500);
+        }
       }
       ctrl.start();
       // 埋点：进到这里说明倒计时走完、真的要练了（漏斗第二级）
-      track('practice_start', { bpm, mic: micReady ? 1 : 0 });
-      if (micReady) {
+      track('practice_start', { bpm, mic: micOk ? 1 : 0 });
+      if (micOk) {
         try {
           await recorder.prepareToRecordAsync();
           recorder.record();
@@ -563,12 +597,18 @@ export default function PracticeScreen() {
         {micIssue ? (
           <Card style={{ borderColor: 'rgba(240,168,49,0.32)' }}>
             <Text style={{ color: palette.amber, fontWeight: '700', marginBottom: 4 }}>
-              {micIssue === 'permission' ? '麦克风权限被拒绝' : '麦克风启动失败'}
+              {micIssue === 'permission'
+                ? '麦克风权限被拒绝'
+                : micIssue === 'no_frames'
+                  ? '麦克风开了，但收不到声音'
+                  : '麦克风启动失败'}
             </Text>
             <Text style={{ color: palette.textDim, fontSize: 12, lineHeight: 17 }}>
               {micIssue === 'permission'
                 ? '这次不判音准，只用节拍和跟拍键。想听音，去手机设置里给本应用开录音权限。'
-                : '麦克风可能被其他应用占着（通话、录音、语音输入）。关掉它们，退出本页再进来。'}
+                : micIssue === 'no_frames'
+                  ? '音频通道起来了但一帧数据都没到。先确认没有被别的应用占用（通话/录屏/语音助手），再退出本页重进；仍然如此请把机型告诉我。'
+                  : '麦克风可能被其他应用占着（通话、录音、语音输入）。关掉它们，退出本页再进来。'}
             </Text>
           </Card>
         ) : null}

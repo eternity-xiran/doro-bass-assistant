@@ -650,7 +650,16 @@ export function usePitchTracker() {
     get mode(): JudgmentMode {
       return loadJudgmentMode();
     },
-    start: async (): Promise<boolean> => {
+    /**
+     * 已写入环形缓冲的样本总数。
+     *
+     * 用途：`start()` 返回 true 只说明"底层流起来",不代表真有数据进来。
+     * 某些机型上流能启动但一帧都不回调，这时判定会全是 missed，
+     * 界面上却没有任何提示——比启动失败更难排查。调用方据此在启动后
+     * 过一会儿回读一次，仍是 0 就说明"接上了但没水"。
+     */
+    capturedSamples: (): number => metaRef.current.total,
+        start: async (): Promise<boolean> => {
       if (activeRef.current) return true;
       let ok = false;
       if (stream?.start) {
