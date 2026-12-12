@@ -280,6 +280,69 @@ export function buildRootFifthLesson(opts: BuildRootFifthOptions): Lesson | null
   };
 }
 
+export type BuildOctaveOptions = {
+  id: string;
+  unitId: string;
+  /** 主音音名，如 "E" "A" "C#" */
+  root: string;
+  /** 把位起始品 */
+  startFret: number;
+  bpmRange?: [number, number];
+  loops?: number;
+};
+
+/**
+ * 八度图形练习：根音与高八度来回。
+ *
+ * 【依据】《轻松自学电贝司》下篇第六课「来了一些图形」(p66)：
+ * 「需知道最重要的图形就是八度……每个音的上面或下面（或两者）都有一个八度」
+ * 谱例 37「Easy Octave」1=G ♩=126 就是根音与八度的交替。
+ *
+ * 【为什么值得单独成一课】它只用两个音，却同时练到三件事：
+ * 左手在同一根弦（或相邻弦）上精确定位、右手跨弦/换弦的稳定、
+ * 以及对"八度=频率翻倍"这件事的听觉记忆。比三音以上的句子更适合入门。
+ */
+export function buildOctaveLesson(opts: BuildOctaveOptions): Lesson | null {
+  const rootPc = pitchClassOf(opts.root);
+  const rootMidi = rootMidiAt(rootPc, opts.startFret, 7);
+  if (rootMidi == null) return null;
+
+  const upper = rootMidi + 12;
+  if (!isPlayable(upper)) return null;
+
+  // 一拍一个音：根、八度、根、八度
+  const cycle = [rootMidi, upper, rootMidi, upper];
+  const midis: number[] = [];
+  for (let i = 0; i < 4; i += 1) midis.push(...cycle);
+
+  const pattern = toPattern(midis, opts.startFret, opts.startFret + 7);
+  if (pattern.length === 0) return null;
+
+  const rootName = midiToName(rootMidi);
+
+  return {
+    id: opts.id,
+    unitId: opts.unitId,
+    title: `${rootName} 八度图形`,
+    summary: '根音与高八度来回，只两个音，却把左手定位和右手换弦一起练了。',
+    points: [
+      '八度就是这个音高一个八度（频率翻倍），指板上"上下各有一个"',
+      '先把两个音都按实：八度按不实听起来会"发闷"',
+      '这条练稳了，再把手型整体上下移动，就换成了别的调（图形可移动）',
+    ],
+    pitfalls: [
+      '八度按不实，右手一拨就成了闷音',
+      '手腕僵住不动，只靠手指够八度',
+      '为了快而提前松开根音，两个音叠在一起响',
+    ],
+    taskTitle: `${rootName} 八度`,
+    bpmRange: opts.bpmRange ?? [60, 90],
+    minutes: 5,
+    pattern,
+    loops: opts.loops ?? 2,
+  };
+}
+
 /** 描述主音落在哪根弦的几品，用于课程讲解文案 */
 function describeRootPosition(rootMidi: number, minFret: number, maxFret: number): string {
   const pos = positionFor(rootMidi, minFret, maxFret) ?? positionFor(rootMidi, MIN_FRET, 20);

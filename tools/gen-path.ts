@@ -13,6 +13,7 @@ import {
   ARPEGGIOS,
   SCALE_MODES,
   buildArpeggioLesson,
+  buildOctaveLesson,
   buildRootFifthLesson,
   buildScaleLesson,
 } from '../src/services/lesson-gen';
@@ -61,6 +62,11 @@ const stage1: Array<{ id: string; label: string; build: () => ReturnType<typeof 
     id: 'p1-c-arp',
     label: 'C 大三和弦琶音（一把位）',
     build: () => buildArpeggioLesson({ id: 'p1-c-arp', unitId: 'path', root: 'C', type: 'major', startFret: 0 }),
+  },
+  {
+    id: 'p1-c-oct',
+    label: 'C 八度图形（根音—高八度来回）',
+    build: () => buildOctaveLesson({ id: 'p1-c-oct', unitId: 'path', root: 'C', startFret: 0 }),
   },
 ];
 
@@ -118,7 +124,15 @@ for (const k of KEYS) {
     notes: a1 ? a1.pattern.length : 0, head: head(a1), ok: !!a1,
   });
 
-  // ④ 七和弦琶音
+  // ④ 八度图形（教材 p66 的"最重要的图形"）
+  const oct = buildOctaveLesson({ id: `p2-${slug}-oct`, unitId: 'path', root: k.root, startFret: 0 });
+  push({
+    id: `p2-${slug}-oct`, stage: 2, key: k.name, item: '八度图形（根音—高八度）',
+    bpm: oct ? `${oct.bpmRange[0]}–${oct.bpmRange[1]}` : '—',
+    notes: oct ? oct.pattern.length : 0, head: head(oct), ok: !!oct,
+  });
+
+  // ⑤ 七和弦琶音
   const a2 = buildArpeggioLesson({
     id: `p2-${slug}-7`, unitId: 'path', root: k.root, type: k.mode === 'minor' ? 'min7' : 'dom7', startFret: 0,
   });
