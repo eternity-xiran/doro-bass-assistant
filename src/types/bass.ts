@@ -397,6 +397,14 @@ export interface ChatMessage {
 }
 
 /** 用户设置（存在本机 KV，不落云端） */
+/**
+ * 学习风格偏好。
+ *
+ * 只是「倾向」，不是硬约束：命中率不达标时生成器不会套风格，
+ * 免得用户为了像某个风格去弹超出能力的句子、把动作练歪。
+ */
+export type LearningStyle = 'blues' | 'rock' | 'pop';
+
 export interface UserSettings {
   alertLevel: AlertLevel;
   voiceOn: boolean;
@@ -408,6 +416,8 @@ export interface UserSettings {
   reminderOn: boolean;
   /** 每日提醒时间（0–23 点整） */
   reminderHour: number;
+  /** 学习风格偏好；null / 缺省表示没选（不偏向任何风格） */
+  learningStyle?: LearningStyle | null;
   /**
    * 伴奏开关（根音 + 五度 + 鼓点）。
    * 可选：老记录里没有这个字段，缺省按"开"处理。

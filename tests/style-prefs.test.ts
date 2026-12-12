@@ -1,0 +1,95 @@
+/**
+ * 风格偏好断言。
+ *
+ * 重点不是"功能能跑"，而是锁住两条纪律：
+ *   ① 风格只是倾向：命中率不达标时**不许**给提示词加风格段；
+ *   ② 代表作品与视频**空着就是空着**，不许为了界面好看填假内容。
+ */
+import assert from 'node:assert/strict';
+import {
+  STYLE_MIN_HIT_RATE,
+  STYLE_PROFILES,
+  shouldApplyStyle,
+  styleBiasForPrompt,
+  styleNameOf,
+  styleProfileOf,
+} from '../src/services/style-prefs';
+
+let pass = 0;
+let fail = 0;
+const failures: string[] = [];
+
+function check(name: string, fn: () => void): void {
+  try {
+    fn();
+    pass += 1;
+    console.log(`✓ ${name}`);
+  } catch (e) {
+    fail += 1;
+    const msg = e instanceof Error ? e.message : String(e);
+    failures.push(`${name} -> ${msg}`);
+    console.log(`✗ ${name}\n    ${msg}`);
+  }
+}
+
+check('三种风格都在册，且 id 唯一', () => {
+  assert.equal(STYLE_PROFILES.length, 3);
+  const ids = new Set(STYLE_PROFILES.map((s) => s.id));
+  assert.equal(ids.size, 3);
+});
+
+check('没选风格时：不加倾向、名字为空、profile 为 null', () => {
+  assert.equal(shouldApplyStyle(null, 1), false);
+  assert.equal(shouldApplyStyle(undefined, 1), false);
+  assert.equal(styleBiasForPrompt(null), '');
+  assert.equal(styleNameOf(null), '');
+  assert.equal(styleProfileOf(null), null);
+});
+
+check(`命中率恰好等于门槛（${STYLE_MIN_HIT_RATE}）时应当给倾向`, () => {
+  assert.equal(shouldApplyStyle('blues', STYLE_MIN_HIT_RATE), true);
+});
+
+check('命中率低于门槛时不给倾向——先打基础', () => {
+  assert.equal(shouldApplyStyle('blues', STYLE_MIN_HIT_RATE - 0.01), false);
+  assert.equal(shouldApplyStyle('rock', 0.2), false);
+});
+
+check('命中率是 NaN / 负数时一律不给（脏数据不能放行）', () => {
+  assert.equal(shouldApplyStyle('pop', Number.NaN), false);
+  assert.equal(shouldApplyStyle('pop', -1), false);
+});
+
+check('倾向说明包含风格名，且明确写了"准确性优先"', () => {
+  const t = styleBiasForPrompt('blues');
+  assert.ok(t.includes('布鲁斯'), '缺少风格名');
+  assert.ok(t.includes('准确性优先'), '缺少"准确性优先"这条兜底');
+});
+
+check('倾向说明不改变音级与节奏（提示词里必须写明）', () => {
+  const t = styleBiasForPrompt('rock');
+  assert.ok(t.includes('一拍一音'), '必须声明节奏不变');
+  assert.ok(t.includes('允许音级'), '必须声明音级集合不变');
+});
+
+check('代表作品与视频当前必须为空——没核实就不许填', () => {
+  for (const s of STYLE_PROFILES) {
+    assert.equal(s.works.length, 0, `${s.id} 的代表作品没核实却被填了`);
+    assert.equal(s.videos.length, 0, `${s.id} 的视频没核实却被填了`);
+  }
+});
+
+check('每个风格都有一句话介绍（给完全没接触过的人看）', () => {
+  for (const s of STYLE_PROFILES) {
+    assert.ok(s.oneLiner.length >= 10, `${s.id} 的介绍太短`);
+  }
+});
+
+console.log('');
+if (fail === 0) {
+  console.log(`全部通过：${pass} 项`);
+} else {
+  console.log(`通过 ${pass} 项，失败 ${fail} 项`);
+  for (const f of failures) console.log(`  - ${f}`);
+}
+process.exit(fail === 0 ? 0 : 1);

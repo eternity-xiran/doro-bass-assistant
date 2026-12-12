@@ -40,6 +40,13 @@ export type AdaptedSpec = {
   bpm: number;
   /** 人话解释，逐条说明这次为什么这么出 */
   reason: string[];
+  /**
+   * 最近几次的整体命中率 0..1（没有可用样本时为 0）。
+   *
+   * 【为什么要带出来】风格倾向要用它做门槛：命中率不够时不该套风格，
+   * 先打基础。算口径只留一份，比让调用方自己再算一遍可靠。
+   */
+  hitRate: number;
 };
 
 export const DEFAULT_SPEC: AdaptedSpec = {
@@ -49,6 +56,7 @@ export const DEFAULT_SPEC: AdaptedSpec = {
   spanFret: 7,
   bpm: 60,
   reason: ['还没有可用的练习记录，从 A 调、0 品、一小节开始'],
+  hitRate: 0,
 };
 
 /** 参与统计的最近次数 */
@@ -114,6 +122,7 @@ export function adaptSpecFromHistory(
       bpm: prev.bpm,
       bars: prev.bars,
       reason: [`最近没有足够完整的练习（每条至少 ${MIN_NOTES} 个音），先不动难度`],
+      hitRate: 0,
     };
   }
 
@@ -158,6 +167,7 @@ export function adaptSpecFromHistory(
     spanFret: 7,
     bpm,
     reason,
+    hitRate,
   };
 }
 

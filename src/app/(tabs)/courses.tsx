@@ -14,6 +14,8 @@ import { aiChat } from '../../services/ai/client';
 import { generateBasslineLesson, rootNameOf } from '../../services/ai/bassline-run';
 import { adaptSpecFromHistory, summarize } from '../../services/adaptive-spec';
 import { listSessions } from '../../services/local-store';
+import { loadSettings } from '../../services/practice-engine';
+import { shouldApplyStyle, styleNameOf } from '../../services/style-prefs';
 
 export default function CoursesScreen() {
   const router = useRouter();
@@ -55,14 +57,32 @@ export default function CoursesScreen() {
       // 先按最近几次练习的表现决定难度：调、把位、长度、速度
       const recent = await listSessions(12);
       const adapted = adaptSpecFromHistory(recent);
+
+      /*
+       * 风格是「倾向」不是「任务」：命中率不够就**不给风格**，先打基础。
+       *
+       * 理由不是保守，是怕练歪：一个还没弹稳的人为了"像 Blues"去弹超出能力的
+       * 句子，会把错误动作练成习惯——这比没学过风格更难改。
+       * 所以门槛放在这里，界面上也要如实说明这次为什么没偏向。
+       */
+      const wanted = loadSettings().learningStyle ?? null;
+      const applyStyle = shouldApplyStyle(wanted, adapted.hitRate);
       const spec = {
         rootPc: adapted.rootPc,
         bars: adapted.bars,
         startFret: adapted.startFret,
         spanFret: adapted.spanFret,
         bpm: adapted.bpm,
+        style: applyStyle ? wanted ?? undefined : undefined,
       };
-      setGenHint(`本次：${summarize(adapted)}`);
+      const pct = Math.round(adapted.hitRate * 100);
+      setGenHint(
+        wanted && !applyStyle
+          ? `本次：${summarize(adapted)}｜命中率 ${pct}%，先把基础打稳，风格这次不偏向`
+          : applyStyle
+            ? `本次：${summarize(adapted)}｜${styleNameOf(wanted)}倾向（命中率 ${pct}%）`
+            : `本次：${summarize(adapted)}`,
+      );
       const out = await generateBasslineLesson({
         spec,
         rootName: rootNameOf(spec.rootPc),

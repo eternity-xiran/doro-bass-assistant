@@ -80,6 +80,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   postureCheckBeats: 8,
   reminderOn: false,
   reminderHour: 19,
+  learningStyle: null,
 };
 
 /**

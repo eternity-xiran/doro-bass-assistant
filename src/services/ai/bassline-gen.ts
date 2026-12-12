@@ -21,6 +21,7 @@
  */
 import { positionFor } from '../fretboard';
 import type { FretNote } from '../fretboard';
+import { styleBiasForPrompt } from '../style-prefs';
 import { midiToName } from '../fretboard';
 import { extractBasslineCandidates, validateBassline } from './bassline-validate';
 import { extractJsonObject } from './json';
@@ -37,6 +38,14 @@ export type BasslineSpec = {
   spanFret?: number;
   /** 速度，只写进提示词做参考，不影响校验 */
   bpm?: number;
+  /**
+   * 风格倾向（可选）。
+   *
+   * 只影响提示词里的一句「倾向说明」，**不改变允许音级与节奏**。
+   * 调用方必须先判断命中率够不够（style-prefs.shouldApplyStyle），
+   * 不够就别传——先保证弹得下来，再谈像不像。
+   */
+  style?: 'blues' | 'rock' | 'pop';
 };
 
 /** 小三度五声音阶（相对根音的半音数）：根、小三度、四度、五度、小七度 */
@@ -84,6 +93,7 @@ export const BASSLINE_GEN_SYSTEM_PROMPT = `你是一位电贝斯编曲助手，�
 
 /** 组装要给模型看的那段用户消息 */
 export function buildBasslineUserMessage(spec: BasslineSpec): string {
+  const styleLine = styleBiasForPrompt(spec.style);
   const root = ((Math.round(spec.rootPc) % 12) + 12) % 12;
   const bars = Math.max(1, Math.floor(spec.bars));
   const span = Math.max(1, Math.floor(spec.spanFret ?? 7));
@@ -100,6 +110,7 @@ export function buildBasslineUserMessage(spec: BasslineSpec): string {
     `小节数：${bars}（共 ${bars * 4} 个音，一拍一个）`,
     `把位：${spec.startFret} 到 ${spec.startFret + span} 品`,
     spec.bpm ? `速度参考：${spec.bpm} BPM` : '',
+    styleLine,
     `可用音符（midi(音名)）：${naming}`,
     rootMidi === undefined
       ? `根音在该把位窗口内弹不出来，请从可用音符里选最接近的。`

@@ -19,13 +19,16 @@ import { exportAndShareLocalData } from '../../services/data-export';
 import { track } from '../../services/telemetry';
 import { ALL_LESSONS } from '../../constants/course-data';
 import { palette, radius, scoreColor, spacing, typography } from '../../constants/theme';
-import type { AlertLevel, LessonProgress, PracticeSessionRecord, UserSettings } from '../../types/bass';
+import type { AlertLevel, LearningStyle, LessonProgress, PracticeSessionRecord, UserSettings } from '../../types/bass';
+import { STYLE_PROFILES, styleNameOf, STYLE_MIN_HIT_RATE } from '../../services/style-prefs';
 
 export default function ProfileScreen() {
   const router = useRouter();
   const [userId, setUserId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<PracticeSessionRecord[]>([]);
   const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
+  /** 用户在本次进入页面后刚选的风格：用来给一次「看来你很感兴趣」的确认，不写库 */
+  const [justPicked, setJustPicked] = useState<LearningStyle | null>(null);
   const [showLogin, setShowLogin] = useState(false);
   const [showTuning, setShowTuning] = useState(false);
   const [showAi, setShowAi] = useState(false);
@@ -308,6 +311,47 @@ export default function ProfileScreen() {
               <StepBtn label="+" onPress={() => updateSettings({ dailyMinutes: Math.min(120, settings.dailyMinutes + 5) })} />
             </View>
           </SettingRow>
+          {/* 风格偏好：只是「倾向」，命中率不够时生成器会先练基础 */}
+          <View style={styles.settingBlock}>
+            <Text style={styles.settingLabel}>风格偏好</Text>
+            <Text style={styles.settingHint}>
+              {settings.learningStyle
+                ? `当前偏向「${styleNameOf(settings.learningStyle)}」。只是倾向：命中率低于 ${Math.round(STYLE_MIN_HIT_RATE * 100)}% 时会先练基础`
+                : '不选也行。选了会让 AI 生成的练习朝那个风格偏一点，随时可改'}
+            </Text>
+            <Segmented<'none' | LearningStyle>
+              value={settings.learningStyle ?? 'none'}
+              onChange={(v) => {
+                const next = v === 'none' ? null : v;
+                updateSettings({ learningStyle: next });
+                setJustPicked(next);
+              }}
+              options={[
+                { value: 'none', label: '不限' },
+                ...STYLE_PROFILES.map((p) => ({ value: p.id as LearningStyle, label: p.name })),
+              ]}
+            />
+          </View>
+
+          {justPicked ? (
+            <View style={styles.settingBlock}>
+              <Text style={styles.settingLabel}>
+                看来你对「{styleNameOf(justPicked)}」挺感兴趣
+              </Text>
+              <Text style={styles.settingHint}>
+                {STYLE_PROFILES.find((x) => x.id === justPicked)?.oneLiner}
+              </Text>
+              <Text style={styles.settingHint}>
+                接下来 AI 生成的练习会朝它偏一点。想更系统地学，可以等「跟着 App 学」——
+                这一项要等风格课程做完（教材内容还在整理，没核实的不上）。
+              </Text>
+              <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
+                <Button small label="先去练一条试试" variant="secondary" onPress={() => router.push('/practice')} />
+                <Button small label="知道了" variant="ghost" onPress={() => setJustPicked(null)} />
+              </View>
+            </View>
+          ) : null}
+
           <SettingRow
             label="每天提醒我练一会儿"
             hint={
