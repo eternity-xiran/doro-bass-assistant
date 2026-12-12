@@ -15,7 +15,7 @@ import { generateBasslineLesson, rootNameOf } from '../../services/ai/bassline-r
 import { adaptSpecFromHistory, summarize } from '../../services/adaptive-spec';
 import { listSessions } from '../../services/local-store';
 import { loadSettings } from '../../services/practice-engine';
-import { shouldApplyStyle, styleNameOf } from '../../services/style-prefs';
+import { styleNameOf, styleReadiness } from '../../services/style-prefs';
 
 export default function CoursesScreen() {
   const router = useRouter();
@@ -66,7 +66,29 @@ export default function CoursesScreen() {
        * 所以门槛放在这里，界面上也要如实说明这次为什么没偏向。
        */
       const wanted = loadSettings().learningStyle ?? null;
-      const applyStyle = shouldApplyStyle(wanted, adapted.hitRate);
+      /*
+       * 双门槛：命中率够 + 主线练得够。
+       *
+       * 依据《轻松自学电贝司》：风格课在全书倒数第三课，前面 21 课全是音阶、
+       * 和弦、节奏型与合奏。也就是说「怎么弹」与「弹什么」同等重要，
+       * 这话只有弹得动之后才成立。所以只满足命中率还不够。
+       */
+      const totalMain = COURSE_UNITS.filter((u) => !u.id.startsWith('style')).reduce(
+        (n, u) => n + u.lessons.length,
+        0,
+      );
+      const doneMain = COURSE_UNITS.filter((u) => !u.id.startsWith('style')).reduce(
+        // 熟练度只认 mastered：练习过但没过关不算
+        (n, u) => n + u.lessons.filter((l) => progress.get(l.id)?.status === 'mastered').length,
+        0,
+      );
+      const readiness = styleReadiness({
+        style: wanted,
+        hitRate: adapted.hitRate,
+        doneMainLessons: doneMain,
+        totalMainLessons: totalMain,
+      });
+      const applyStyle = readiness.ready;
       const spec = {
         rootPc: adapted.rootPc,
         bars: adapted.bars,
@@ -78,7 +100,7 @@ export default function CoursesScreen() {
       const pct = Math.round(adapted.hitRate * 100);
       setGenHint(
         wanted && !applyStyle
-          ? `本次：${summarize(adapted)}｜命中率 ${pct}%，先把基础打稳，风格这次不偏向`
+          ? `本次：${summarize(adapted)}｜本次不偏向风格：${readiness.reason}`
           : applyStyle
             ? `本次：${summarize(adapted)}｜${styleNameOf(wanted)}倾向（命中率 ${pct}%）`
             : `本次：${summarize(adapted)}`,

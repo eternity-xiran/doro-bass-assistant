@@ -10,6 +10,8 @@ import {
   STYLE_MIN_HIT_RATE,
   STYLE_PROFILES,
   shouldApplyStyle,
+  STYLE_MIN_MAIN_RATIO,
+  styleReadiness,
   styleBiasForPrompt,
   styleNameOf,
   styleProfileOf,
@@ -100,11 +102,60 @@ check('有大纲式倾向的风格必须写明出处（书名 + 页码）', () =
   }
 });
 
-check('没有出处的风格不许带具体倾向（不许自己编）', () => {
+check('没读到教材依据的风格不许带具体倾向（pop 现在就没有）', () => {
+  // blues / rock 已读到教材（各有 sourceRef），pop 还没读 → 必须为空
+  const pop = STYLE_PROFILES.find((s) => s.id === 'pop');
+  assert.ok(pop, 'pop 不在册');
+  assert.equal(pop!.bias, undefined, 'pop 没读教材却写了具体倾向');
+  // 有 bias 的必须有出处（与上一条断言互补，这里再兜一次）
   for (const s of STYLE_PROFILES) {
-    if (s.id === 'blues') continue;
-    assert.equal(s.bias, undefined, `${s.id} 没读教材却写了具体倾向`);
+    if (s.bias) assert.ok(s.sourceRef, `${s.id} 有倾向但没出处`);
   }
+});
+
+
+check('主线没练够时不给风格——依据是教材把风格课放在倒数第三课', () => {
+  const r = styleReadiness({ style: 'blues', hitRate: 0.95, doneMainLessons: 5, totalMainLessons: 25 });
+  assert.equal(r.ready, false);
+  assert.ok(r.reason.includes('主线'), '理由里要说清是主线不够：' + r.reason);
+});
+
+check('主线够了但命中率不够，也不给（弹不准谈风格没意义）', () => {
+  const need = Math.ceil(25 * STYLE_MIN_MAIN_RATIO);
+  const r = styleReadiness({ style: 'rock', hitRate: 0.5, doneMainLessons: need, totalMainLessons: 25 });
+  assert.equal(r.ready, false);
+  assert.ok(r.reason.includes('命中率'), '理由里要说清是命中率不够：' + r.reason);
+});
+
+check('两个条件都满足才 ready', () => {
+  const need = Math.ceil(25 * STYLE_MIN_MAIN_RATIO);
+  const r = styleReadiness({ style: 'pop', hitRate: 0.8, doneMainLessons: need, totalMainLessons: 25 });
+  assert.equal(r.ready, true);
+});
+
+check('没选风格时永远不 ready（不偏向是默认行为）', () => {
+  const r = styleReadiness({ style: null, hitRate: 1, doneMainLessons: 25, totalMainLessons: 25 });
+  assert.equal(r.ready, false);
+});
+
+check('主线门槛是 70%：25 节要 18 节才算熟练', () => {
+  assert.equal(STYLE_MIN_MAIN_RATIO, 0.7);
+  assert.equal(Math.ceil(25 * STYLE_MIN_MAIN_RATIO), 18);
+  assert.equal(styleReadiness({ style: 'blues', hitRate: 0.9, doneMainLessons: 17, totalMainLessons: 25 }).ready, false);
+  assert.equal(styleReadiness({ style: 'blues', hitRate: 0.9, doneMainLessons: 18, totalMainLessons: 25 }).ready, true);
+});
+
+check('摇滚的代表人物只来自教材原文（p80–p81）', () => {
+  const rock = STYLE_PROFILES.find((s) => s.id === 'rock');
+  assert.ok(rock && rock.figures && rock.figures.length >= 3, '摇滚缺少教材里的人物');
+  assert.ok(rock!.figures!.includes('Led Zeppelin'));
+  assert.ok(rock!.figures!.includes('Metallica'));
+});
+
+check('流行还没读到教材依据，因此不许有具体倾向', () => {
+  const pop = STYLE_PROFILES.find((s) => s.id === 'pop');
+  assert.ok(pop);
+  assert.equal(pop!.bias, undefined);
 });
 
 console.log('');

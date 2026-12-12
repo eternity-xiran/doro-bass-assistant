@@ -66,6 +66,13 @@ export const STYLE_PROFILES: readonly StyleProfile[] = [
     id: 'rock',
     name: '摇滚',
     oneLiner: '以根音推进和八度跳进为主，靠力度与整齐度撑住整首歌。',
+    bias: [
+      '· 以根音为主、用八分音符平推（教材 Golden Oldies 取音 1-1-3-3-5-5-3-3）；',
+      '· 也可以整小节重复同一个根音（Rock Solid、Glam Rock 都是同音重复）；',
+      '· 少做花哨的经过音，整齐比变化重要。',
+    ].join('\n'),
+    sourceRef: '轻松自学电贝司 下篇第十课（p80–p81）',
+    figures: ['Elvis Presley', 'Jerry Lee Lewis', 'The Beatles', 'Led Zeppelin', 'Van Halen', 'Metallica'],
     works: [],
     videos: [],
   },
@@ -116,7 +123,50 @@ export function styleBiasForPrompt(id: LearningStyle | null | undefined): string
 /** 命中率门槛：低于它不给风格倾向，先打基础 */
 export const STYLE_MIN_HIT_RATE = 0.7;
 
-/** 是否该给这次生成加风格倾向 */
+/**
+ * 主线完成度门槛：低于它**不启用**风格倾向。
+ *
+ * 【依据】《轻松自学电贝司》把「你必须建立风格！」放在下篇第十课——
+ * 全书倒数第三课，前面 21 课全是音阶、和弦、节奏型与合奏。
+ * 它的原话是「你怎么弹与弹什么同等重要」——这句话只有弹得动之后才成立。
+ * 新课标按比例取 70%：25 节主线里完成约 18 节才算"熟练"。
+ */
+export const STYLE_MIN_MAIN_RATIO = 0.7;
+
+export type StyleReadiness = {
+  ready: boolean;
+  /** 给界面看的一句话：为什么现在还不能偏向 */
+  reason: string;
+};
+
+/**
+ * 现在能不能按风格偏向生成。
+ *
+ * 两个条件都满足才行：**命中率够**（弹得准）且**主线够**（练得广）。
+ * 只满足一个就说明还不该谈风格——这正是教材的课序在说的事。
+ */
+export function styleReadiness(input: {
+  style?: LearningStyle | null;
+  hitRate: number;
+  doneMainLessons: number;
+  totalMainLessons: number;
+}): StyleReadiness {
+  const { style, hitRate, doneMainLessons, totalMainLessons } = input;
+  if (!style) return { ready: false, reason: '还没选风格' };
+
+  const total = Math.max(1, Math.floor(totalMainLessons));
+  const done = Math.max(0, Math.floor(doneMainLessons));
+  const need = Math.ceil(total * STYLE_MIN_MAIN_RATIO);
+  if (done < need) {
+    return { ready: false, reason: `主线再完成 ${need - done} 节（${need}/${total}）后再按风格练` };
+  }
+  if (!Number.isFinite(hitRate) || hitRate < STYLE_MIN_HIT_RATE) {
+    return { ready: false, reason: `命中率先到 ${Math.round(STYLE_MIN_HIT_RATE * 100)}% 再谈风格` };
+  }
+  return { ready: true, reason: '可以按风格偏向生成' };
+}
+
+/** 只判命中率（保留给"这次为什么没偏向"的细化说明） */
 export function shouldApplyStyle(style: LearningStyle | null | undefined, hitRate: number): boolean {
   if (!style) return false;
   return Number.isFinite(hitRate) && hitRate >= STYLE_MIN_HIT_RATE;
