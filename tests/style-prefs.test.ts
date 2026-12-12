@@ -85,6 +85,28 @@ check('每个风格都有一句话介绍（给完全没接触过的人看）', (
   }
 });
 
+
+check('布鲁斯的代表人物只来自教材原文（p58 列出的三位）', () => {
+  const blues = STYLE_PROFILES.find((s) => s.id === 'blues');
+  assert.ok(blues, '布鲁斯不在册');
+  if (!blues) return;
+  assert.deepEqual([...(blues.figures ?? [])], ['B.B. King', 'Eric Clapton', 'Muddy Waters']);
+});
+
+check('有大纲式倾向的风格必须写明出处（书名 + 页码）', () => {
+  for (const s of STYLE_PROFILES) {
+    if (!s.bias) continue;
+    assert.ok(s.sourceRef && /\d/.test(s.sourceRef), `${s.id} 有倾向却没写出处页码`);
+  }
+});
+
+check('没有出处的风格不许带具体倾向（不许自己编）', () => {
+  for (const s of STYLE_PROFILES) {
+    if (s.id === 'blues') continue;
+    assert.equal(s.bias, undefined, `${s.id} 没读教材却写了具体倾向`);
+  }
+});
+
 console.log('');
 if (fail === 0) {
   console.log(`全部通过：${pass} 项`);

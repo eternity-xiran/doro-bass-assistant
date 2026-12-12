@@ -31,6 +31,16 @@ export type StyleProfile = {
   name: string;
   /** 一句话说清这是什么风格，给完全没接触过的人看 */
   oneLiner: string;
+  /**
+   * 取音上的倾向（进提示词的那一段）。
+   * **必须有出处**：sourceRef 写书名与页码；没有出处的风格就留空，
+   * 由 styleBiasForPrompt 退回通用兜底句。
+   */
+  bias?: string;
+  /** 上述倾向的出处（书名 + 页码）；没有就不填 */
+  sourceRef?: string;
+  /** 这个风格的代表人物：**只填教材里明确写到的**，没有就留空 */
+  figures?: readonly string[];
   /** 代表作品：**核对过才填**，空数组 = 待补充 */
   works: readonly string[];
   /** 相关视频：**人工确认过才填**，空数组 = 待补充 */
@@ -42,6 +52,13 @@ export const STYLE_PROFILES: readonly StyleProfile[] = [
     id: 'blues',
     name: '布鲁斯',
     oneLiner: '十二小节一圈、情绪起伏靠重复和微小变化，贝斯以稳和"走"为主。',
+    bias: [
+      '· 多多用根音与五度，偶尔用三度、六度（教材 Riff Blues 的取音是 1-3-5-6）；',
+      '· 不要为了"像布鲁斯"强行铺满 12 小节——小节数仍按难度决定，',
+      '  12 小节曲式与回转等专门内容留到独立课程；',
+    ].join('\n'),
+    sourceRef: '轻松自学电贝司 下篇第四课（p58–p60）',
+    figures: ['B.B. King', 'Eric Clapton', 'Muddy Waters'],
     works: [],
     videos: [],
   },
@@ -84,13 +101,16 @@ export function styleNameOf(id: LearningStyle | null | undefined): string {
 export function styleBiasForPrompt(id: LearningStyle | null | undefined): string {
   const p = styleProfileOf(id);
   if (!p) return '';
-  return [
+  const head = [
     `风格倾向：用户偏好「${p.name}」。`,
     '这只是**轻微倾向**，不是硬性要求：',
     '· 允许音级与节奏一律不变（仍是一拍一音、只用给定音级）；',
-    '· 只在"选哪个允许音"上偏向该风格（例如根部与五度用得多一些、少做跨弦大跳）；',
-    '· 如果这次的结构更适合平铺直叙，就平铺——**准确性优先于风格**。',
-  ].join('\n');
+  ];
+  // 有出处才给具体倾向；没有出处就用通用兜底，绝不自己编风格特征
+  const body = p.bias
+    ? [p.bias, `（依据：${p.sourceRef ?? '教材'}）`]
+    : ['· 只在"选哪个允许音"上略作偏好，不改变结构；'];
+  return [...head, ...body, '· **准确性优先于风格**。'].join('\n');
 }
 
 /** 命中率门槛：低于它不给风格倾向，先打基础 */
