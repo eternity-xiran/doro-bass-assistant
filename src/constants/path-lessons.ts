@@ -348,7 +348,16 @@ function buildSecondPosition(): Lesson[] {
   const out: Lesson[] = [];
   for (const k of KEYS) {
     const slug = k.root.toLowerCase() + (k.mode === 'minor' ? 'm' : '');
-    const l = buildScaleLesson({
+    const meta = {
+      unitId: 'p4',
+      stage: 4 as const,
+      track: 'main' as const,
+      sourceRef: POS_REF,
+      keyPc: pitchClassOf(k.root),
+    };
+
+    // ① 音阶
+    const scale = buildScaleLesson({
       id: `p4-${slug}-scale-5`,
       unitId: 'p4',
       root: k.root,
@@ -356,24 +365,65 @@ function buildSecondPosition(): Lesson[] {
       startFret: 5,
       descending: true,
     });
-    if (!l) continue;
-    out.push({
-      ...l,
-      stage: 4,
-      track: 'main',
-      sourceRef: POS_REF,
-      title: `${k.label}音阶·第二把位（5 品起）`,
-      summary: '同一个调换到 5 品起弹：音没变，位置变了，手指要重新找。',
-      points: [
-        '把位编号的约定：食指在第几品，就是第几把位',
-        '先慢速换把，换的时候音不能断、不能脱拍',
-        '能把第一把位与第二把位连起来，才算真的记住这个调',
-      ],
-      pitfalls: [
-        '换把时手一起抬起来，导致中间空一拍',
-        '把第二把位当成"另一条音阶"来背，而不是同一个调的位置',
-      ],
+    if (scale) {
+      out.push({
+        ...scale,
+        ...meta,
+        title: `${k.label}音阶·第二把位（5 品起）`,
+        summary: '同一个调换到 5 品起弹：音没变，位置变了，手指要重新找。',
+        points: [
+          '把位编号的约定：食指在第几品，就是第几把位',
+          '先慢速换把，换的时候音不能断、不能脱拍',
+          '能把第一把位与第二把位连起来，才算真的记住这个调',
+        ],
+        pitfalls: ['换把时手一起抬起来，导致中间空一拍', '把第二把位当成另一条音阶来背，而不是同一个调的位置'],
+      });
+    }
+
+    // ② 根音-五度
+    const rf = buildRootFifthLesson({ id: `p4-${slug}-root5-5`, unitId: 'p4', root: k.root, startFret: 5 });
+    if (rf) {
+      out.push({
+        ...rf,
+        ...meta,
+        title: `${k.label}根音-五度·第二把位`,
+        summary: '同一个调的伴奏骨架，换到 5 品起再走一遍。',
+        points: ['音名没变、位置变了——这才能证明你记的是音，不是手的位置'],
+        pitfalls: ['沿用第一把位的指型，按出一堆错音'],
+      });
+    }
+
+    // ③ 八度图形
+    const oct = buildOctaveLesson({ id: `p4-${slug}-oct-5`, unitId: 'p4', root: k.root, startFret: 5 });
+    if (oct) {
+      out.push({
+        ...oct,
+        ...meta,
+        title: `${k.label}八度图形·第二把位`,
+        summary: '八度手型整体平移到 5 品，练换位置后还能找到八度。',
+        points: ['八度手型是可移动的：换根音就是整体平移'],
+        pitfalls: ['手的跨度没变，但按的位置偏了一品'],
+      });
+    }
+
+    // ④ 三和弦琶音
+    const arp = buildArpeggioLesson({
+      id: `p4-${slug}-arp-5`,
+      unitId: 'p4',
+      root: k.root,
+      type: k.arp,
+      startFret: 5,
     });
+    if (arp) {
+      out.push({
+        ...arp,
+        ...meta,
+        title: `${k.label}三和弦琶音·第二把位`,
+        summary: '和弦音换到高把位再走一遍，为高把位伴奏打底。',
+        points: ['高把位的三度更密，按错一品就变成二度'],
+        pitfalls: ['把位高、弦更细，右手容易拨空'],
+      });
+    }
   }
   return out;
 }
@@ -406,7 +456,7 @@ export function buildPathUnits(): CourseUnit[] {
     units.push({
       id: 'p4',
       title: '第二把位（五品起）',
-      blurb: '同一个调换到 5 品起弹，练换把不断音。',
+      blurb: '每个调的四件套换到 5 品起再走一遍，练换把不断音。',
       lessons: positions,
     });
   }

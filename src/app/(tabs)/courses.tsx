@@ -235,9 +235,11 @@ export default function CoursesScreen() {
             </Text>
           );
         })()}
-        <Text style={[styles.subTitle, { marginTop: spacing.md }]}>
-          早期课程（尚未归入阶段）
-        </Text>
+        {pathSections.legacyUnits.length > 0 ? (
+          <Text style={[styles.subTitle, { marginTop: spacing.md }]}>
+            早期课程（尚未归入阶段）
+          </Text>
+        ) : null}
         {pathSections.legacyUnits.map((unit, unitIndex) => (
           <View key={unit.id} style={styles.unitBlock}>
             <View style={styles.unitHeader}>

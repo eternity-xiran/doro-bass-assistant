@@ -44,12 +44,24 @@ check('调性网格 24 节：6 个调 × 4 件套', () => {
   assert.equal(keys.size, 6, `只覆盖了 ${keys.size} 个调`);
 });
 
-check('走低音 5 节、布吉乌吉 3 节、第二把位 6 节', () => {
+check('走低音 5 节、布吉乌吉 3 节、第二把位 24 节（六调 × 四件套）', () => {
   assert.equal(walk!.lessons.length, 5);
   assert.equal(boogie!.lessons.length, 3);
   const pos = units.find((u) => u.id === 'p4');
   assert.ok(pos, '缺第二把位单元');
-  assert.equal(pos!.lessons.length, 6);
+  assert.equal(pos!.lessons.length, 24, `实际 ${pos!.lessons.length} 节`);
+  const keys = new Set(pos!.lessons.map((l) => l.id.split('-')[1]));
+  assert.equal(keys.size, 6, `只覆盖 ${keys.size} 个调`);
+});
+
+check('早期课程全部补上了 stage（不再有未归类的课）', () => {
+  const unclassified = ALL_LESSONS.filter((l) => typeof l.stage !== 'number');
+  assert.equal(unclassified.length, 0, `仍有 ${unclassified.length} 节未归类：${unclassified.slice(0, 5).map((l) => l.id).join(',')}`);
+});
+
+check('风格分支只有 l6-x 与布吉乌吉', () => {
+  const style = ALL_LESSONS.filter((l) => l.track === 'style').map((l) => l.id).sort();
+  assert.deepEqual(style, ['l6-1', 'l6-2', 'l6-3', 'pbg-1-five', 'pbg-2-chord', 'pbg-3-blue']);
 });
 
 check('布吉乌吉标为 style（不计入主线进度）', () => {

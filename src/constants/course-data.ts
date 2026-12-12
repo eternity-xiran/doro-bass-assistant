@@ -1,6 +1,7 @@
 import type { CourseUnit, Lesson, LessonProgress } from '../types/bass';
 import { generateBasicUnits } from '../services/lesson-gen';
 import { buildPathUnits } from './path-lessons';
+import { tagLegacyStages } from './legacy-stages';
 
 /**
  * 音名与指板换算统一放在 services/fretboard.ts。
@@ -692,7 +693,10 @@ const LEGACY_UNITS: CourseUnit[] = [
  * 补课单独成文件，是因为它们的依据是具体书目与页码（sourceRef 里写着），
  * 与原来手写的 25 节混在一起会让「哪节有出处、哪节没有」看不出来。
  */
-export const COURSE_UNITS: CourseUnit[] = [...LEGACY_UNITS, ...buildPathUnits()];
+export const COURSE_UNITS: CourseUnit[] = [
+  ...tagLegacyStages(LEGACY_UNITS),
+  ...buildPathUnits(),
+];
 
 export const ALL_LESSONS: Lesson[] = COURSE_UNITS.flatMap((u) => u.lessons);
 
