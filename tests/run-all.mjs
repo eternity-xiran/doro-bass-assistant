@@ -39,6 +39,7 @@ const suites = [
   ['pitch-octave', 'pitch-octave.test.js'],
   ['style-prefs', 'style-prefs.test.js'],
   ['lesson-octave', 'lesson-octave.test.js'],
+  ['path-lessons', 'path-lessons.test.js'],
   ['activation', 'activation.test.js'],
   ['lesson-gen', 'lesson-gen.test.js'],
   ['tab-layout', 'tab-layout.test.js'],

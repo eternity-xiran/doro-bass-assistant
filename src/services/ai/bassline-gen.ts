@@ -51,10 +51,19 @@ export type BasslineSpec = {
 /** 小三度五声音阶（相对根音的半音数）：根、小三度、四度、五度、小七度 */
 const MINOR_PENTATONIC = [0, 3, 5, 7, 10] as const;
 
+/**
+ * 蓝调音阶：小调五声 + b5（《摸透电贝司》p71、《跟我学电贝司》p84 的对照表）。
+ *
+ * 【为什么要单独一套】以前所有练习都用小调五声，生成蓝调时缺了 b5，
+ * 那个音正是「布鲁斯味」的来源之一；少了它，线条会偏成普通小调。
+ */
+const BLUES_SCALE = [0, 3, 5, 6, 7, 10] as const;
+
 /** 基于根音算出允许的音级集合 */
-export function allowedPcsFor(rootPc: number): number[] {
+export function allowedPcsFor(rootPc: number, style?: 'blues' | 'rock' | 'pop'): number[] {
   const root = ((Math.round(rootPc) % 12) + 12) % 12;
-  return MINOR_PENTATONIC.map((s) => (root + s) % 12);
+  const scale = style === 'blues' ? BLUES_SCALE : MINOR_PENTATONIC;
+  return scale.map((s) => (root + s) % 12);
 }
 
 /**
@@ -67,7 +76,7 @@ export function allowedMidisFor(spec: BasslineSpec): number[] {
   const span = Math.max(1, Math.floor(spec.spanFret ?? 7));
   const lo = Math.max(0, Math.floor(spec.startFret));
   const hi = lo + span;
-  const pcs = new Set(allowedPcsFor(spec.rootPc));
+  const pcs = new Set(allowedPcsFor(spec.rootPc, spec.style));
   const out: number[] = [];
   for (let midi = 28; midi <= 63; midi += 1) {
     if (!pcs.has(((midi % 12) + 12) % 12)) continue;
@@ -155,7 +164,7 @@ export function pickBassline(reply: string, spec: BasslineSpec): BasslinePick {
     bars: spec.bars,
     startFret: spec.startFret,
     spanFret: span,
-    allowedPcs: allowedPcsFor(spec.rootPc),
+    allowedPcs: allowedPcsFor(spec.rootPc, spec.style),
   });
   if (!result.ok) {
     return { ok: false, code: result.code, message: result.message };

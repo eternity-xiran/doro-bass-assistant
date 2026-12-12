@@ -1,5 +1,6 @@
 import type { CourseUnit, Lesson, LessonProgress } from '../types/bass';
 import { generateBasicUnits } from '../services/lesson-gen';
+import { buildPathUnits } from './path-lessons';
 
 /**
  * 音名与指板换算统一放在 services/fretboard.ts。
@@ -113,7 +114,7 @@ function lesson(
   };
 }
 
-export const COURSE_UNITS: CourseUnit[] = [
+const LEGACY_UNITS: CourseUnit[] = [
   {
     id: 'u1',
     title: '认识贝斯与持琴',
@@ -684,6 +685,14 @@ export const COURSE_UNITS: CourseUnit[] = [
   // 基本功生成练习：音阶/琶音/根音五度，由 services/lesson-gen.ts 按调与把位产出
   ...generateBasicUnits(),
 ];
+
+/*
+ * 课程表 = 原有 8 个单元 + 教材驱动的补课（见 constants/path-lessons.ts）。
+ *
+ * 补课单独成文件，是因为它们的依据是具体书目与页码（sourceRef 里写着），
+ * 与原来手写的 25 节混在一起会让「哪节有出处、哪节没有」看不出来。
+ */
+export const COURSE_UNITS: CourseUnit[] = [...LEGACY_UNITS, ...buildPathUnits()];
 
 export const ALL_LESSONS: Lesson[] = COURSE_UNITS.flatMap((u) => u.lessons);
 

@@ -38,6 +38,15 @@ export const SCALE_MODES = {
   minorPentatonic: { name: '小调五声', intervals: [0, 3, 5, 7, 10, 12] },
   majorPentatonic: { name: '大调五声', intervals: [0, 2, 4, 7, 9, 12] },
   blues: { name: '布鲁斯', intervals: [0, 3, 5, 6, 7, 10, 12] },
+  /*
+   * 以下四种调式按《流行与爵士和声学（基础）》p54–55 的写法定义：
+   * 都写成「大调基础上升降某几级」，所以直接用绝对音程列出来，
+   * 与另抄一套全半结构等价，但不容易抄错。
+   */
+  dorian: { name: '多利亚', intervals: [0, 2, 3, 5, 7, 9, 10, 12] },
+  phrygian: { name: '弗里吉亚', intervals: [0, 1, 3, 5, 7, 8, 10, 12] },
+  lydian: { name: '利底亚', intervals: [0, 2, 4, 6, 7, 9, 11, 12] },
+  mixolydian: { name: '混合利底亚', intervals: [0, 2, 4, 5, 7, 9, 10, 12] },
 } as const;
 
 export type ScaleMode = keyof typeof SCALE_MODES;
@@ -48,6 +57,9 @@ export const ARPEGGIOS = {
   minor: { name: '小三和弦', intervals: [0, 3, 7, 12] },
   dom7: { name: '属七和弦', intervals: [0, 4, 7, 10, 12] },
   min7: { name: '小七和弦', intervals: [0, 3, 7, 10, 12] },
+  /* 半减与减七的差别在 7 度（小七度 vs 减七度），必须分开（摸透电贝司 p59–61） */
+  min7b5: { name: '半减七和弦', intervals: [0, 3, 6, 10, 12] },
+  dim7: { name: '减七和弦', intervals: [0, 3, 6, 9, 12] },
 } as const;
 
 export type ArpeggioType = keyof typeof ARPEGGIOS;
