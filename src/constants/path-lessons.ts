@@ -289,7 +289,8 @@ function buildBoogie(): Lesson[] {
     unitId: 'pbg',
     root: 'C',
     stage: 5 as const,
-    track: 'main' as const,
+    // 布吉乌吉是 blues 的低音型，属于风格分支：不计入主线进度（见 docs/备课与课程输入.md）
+    track: 'style' as const,
     sourceRef: BOOGIE_REF,
   };
   const specs: LinearSpec[] = [
@@ -337,11 +338,52 @@ function buildBoogie(): Lesson[] {
   return out;
 }
 
+/* ============================================================
+ * ④ 阶段 4 · 同调第二把位（6 节）
+ * ============================================================ */
+
+const POS_REF = '摸透电贝司 p28（每个调至少两种把位）；伯克利一册 p7–p20（把位扩展）';
+
+function buildSecondPosition(): Lesson[] {
+  const out: Lesson[] = [];
+  for (const k of KEYS) {
+    const slug = k.root.toLowerCase() + (k.mode === 'minor' ? 'm' : '');
+    const l = buildScaleLesson({
+      id: `p4-${slug}-scale-5`,
+      unitId: 'p4',
+      root: k.root,
+      mode: k.mode,
+      startFret: 5,
+      descending: true,
+    });
+    if (!l) continue;
+    out.push({
+      ...l,
+      stage: 4,
+      track: 'main',
+      sourceRef: POS_REF,
+      title: `${k.label}音阶·第二把位（5 品起）`,
+      summary: '同一个调换到 5 品起弹：音没变，位置变了，手指要重新找。',
+      points: [
+        '把位编号的约定：食指在第几品，就是第几把位',
+        '先慢速换把，换的时候音不能断、不能脱拍',
+        '能把第一把位与第二把位连起来，才算真的记住这个调',
+      ],
+      pitfalls: [
+        '换把时手一起抬起来，导致中间空一拍',
+        '把第二把位当成"另一条音阶"来背，而不是同一个调的位置',
+      ],
+    });
+  }
+  return out;
+}
+
 /** 三个新单元，追加到课程表末尾（不改动原有 8 个单元） */
 export function buildPathUnits(): CourseUnit[] {
   const grid = buildKeyGrid();
   const walk = buildWalking();
   const boogie = buildBoogie();
+  const positions = buildSecondPosition();
 
   const units: CourseUnit[] = [];
   if (grid.length > 0) {
@@ -358,6 +400,14 @@ export function buildPathUnits(): CourseUnit[] {
       title: '走低音五步',
       blurb: '从只弹根音到一拍一个和弦音，走低音的入门阶梯。',
       lessons: walk,
+    });
+  }
+  if (positions.length > 0) {
+    units.push({
+      id: 'p4',
+      title: '第二把位（五品起）',
+      blurb: '同一个调换到 5 品起弹，练换把不断音。',
+      lessons: positions,
     });
   }
   if (boogie.length > 0) {

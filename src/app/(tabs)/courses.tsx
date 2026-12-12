@@ -39,6 +39,31 @@ export default function CoursesScreen() {
   );
   const totalLessons = useMemo(() => COURSE_UNITS.reduce((s, u) => s + u.lessons.length, 0), []);
 
+  /*
+   * 按阶段统计进度。
+   *
+   * 【为什么要在课程页放这个】课程表现在有 73 节，平铺下来用户看不出
+   * 「我在哪、下一步练什么」——这正是当初要重做路径视图的原因。
+   * 完整的时间线视图改动大，先做一条只读的阶段条：
+   * 每段显示 完成/总数，让位置感先回来。
+   *
+   * 风格分支（track === 'style'）单独一段、不计入主线比例——
+   * 这是产品原则：练风格不该拖慢主线，也不该被主线卡住。
+   */
+  const stageStats = useMemo(() => {
+    const main = COURSE_UNITS.flatMap((u) => u.lessons).filter((l) => l.track !== 'style');
+    const style = COURSE_UNITS.flatMap((u) => u.lessons).filter((l) => l.track === 'style');
+    const names = ['上手', '一把位', '调性网格', '节奏型', '把位扩展', '曲目'];
+    const rows = names.map((name, stage) => {
+      const list = main.filter((l) => l.stage === stage);
+      const done = list.filter((l) => progress.get(l.id)?.status === 'mastered').length;
+      return { stage, name, done, total: list.length };
+    });
+    const styleDone = style.filter((l) => progress.get(l.id)?.status === 'mastered').length;
+    const unclassified = main.filter((l) => typeof l.stage !== 'number').length;
+    return { rows, style: { done: styleDone, total: style.length }, unclassified };
+  }, [progress]);
+
   /**
    * 临时生成一条练习。
    *
@@ -138,6 +163,59 @@ export default function CoursesScreen() {
         <View style={styles.progressBar}>
           <View style={[styles.progressFill, { width: `${Math.round((doneCount / totalLessons) * 100)}%` }]} />
         </View>
+
+        {/* 阶段条：只读，告诉用户现在在哪一段 */}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: spacing.sm, marginBottom: spacing.md }}>
+          {stageStats.rows.map((r) => {
+            const active = r.total > 0 && r.done < r.total && stageStats.rows
+              .filter((x) => x.stage < r.stage)
+              .every((x) => x.total === 0 || x.done === x.total);
+            const finished = r.total > 0 && r.done === r.total;
+            return (
+              <View
+                key={r.stage}
+                style={{
+                  paddingHorizontal: 8,
+                  paddingVertical: 4,
+                  borderRadius: radius.sm,
+                  borderWidth: 1,
+                  borderColor: finished ? palette.lime : active ? palette.amber : 'rgba(244,239,230,0.15)',
+                  backgroundColor: active ? 'rgba(240,168,49,0.12)' : 'transparent',
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 11,
+                    color: finished ? palette.lime : active ? palette.amber : palette.textDim,
+                  }}
+                >
+                  {finished ? '✓ ' : active ? '▸ ' : ''}
+                  {r.name} {r.done}/{r.total}
+                </Text>
+              </View>
+            );
+          })}
+          {stageStats.style.total > 0 ? (
+            <View
+              style={{
+                paddingHorizontal: 8,
+                paddingVertical: 4,
+                borderRadius: radius.sm,
+                borderWidth: 1,
+                borderColor: 'rgba(244,239,230,0.15)',
+              }}
+            >
+              <Text style={{ fontSize: 11, color: palette.textDim }}>
+                风格分支 {stageStats.style.done}/{stageStats.style.total}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+        {stageStats.unclassified > 0 ? (
+          <Text style={{ color: palette.textDim, fontSize: 11, marginTop: -spacing.sm, marginBottom: spacing.md }}>
+            另有 {stageStats.unclassified} 节早期课程尚未归入阶段
+          </Text>
+        ) : null}
 
         <Pressable onPress={onGenerate} disabled={generating} style={{ marginBottom: spacing.md }}>
           <Card>

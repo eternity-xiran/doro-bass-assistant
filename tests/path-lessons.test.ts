@@ -44,9 +44,23 @@ check('调性网格 24 节：6 个调 × 4 件套', () => {
   assert.equal(keys.size, 6, `只覆盖了 ${keys.size} 个调`);
 });
 
-check('走低音 5 节、布吉乌吉 3 节', () => {
+check('走低音 5 节、布吉乌吉 3 节、第二把位 6 节', () => {
   assert.equal(walk!.lessons.length, 5);
   assert.equal(boogie!.lessons.length, 3);
+  const pos = units.find((u) => u.id === 'p4');
+  assert.ok(pos, '缺第二把位单元');
+  assert.equal(pos!.lessons.length, 6);
+});
+
+check('布吉乌吉标为 style（不计入主线进度）', () => {
+  for (const l of boogie!.lessons) {
+    assert.equal(l.track, 'style', `${l.id} 应当是风格分支`);
+  }
+  // 主线课程必须都是 main
+  for (const u of units) {
+    if (u.id === 'pbg') continue;
+    for (const l of u.lessons) assert.equal(l.track, 'main', `${l.id} 应当是主线`);
+  }
 });
 
 check('每节课都有 stage / track / sourceRef（出处不能缺）', () => {
@@ -91,7 +105,7 @@ check('布吉乌吉第 3 节含小三度（1 ♭3 ♭3 5），不是大三度', 
   assert.ok(!pcs.has(majorThird), '出现了大三度，与「蓝调三音」不符');
 });
 
-check('补课全部进了课程表，且原 25 节没丢', () => {
+check('补课全部进了课程表，且原 30 节手写课没丢', () => {
   const ids = new Set(ALL_LESSONS.map((l) => l.id));
   for (const u of units) {
     for (const l of u.lessons) assert.ok(ids.has(l.id), `${l.id} 没进课程表`);
