@@ -40,6 +40,7 @@ const suites = [
   ['style-prefs', 'style-prefs.test.js'],
   ['lesson-octave', 'lesson-octave.test.js'],
   ['path-lessons', 'path-lessons.test.js'],
+  ['rhythm-grid', 'rhythm-grid.test.js'],
   ['activation', 'activation.test.js'],
   ['lesson-gen', 'lesson-gen.test.js'],
   ['tab-layout', 'tab-layout.test.js'],
