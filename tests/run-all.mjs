@@ -48,6 +48,7 @@ const suites = [
   ['tab-layout', 'tab-layout.test.js'],
   ['report-marks', 'report-marks.test.js'],
   ['posture-evidence', 'posture-evidence.test.js'],
+  ['tutorial-data', 'tutorial-data.test.js'],
 ];
 
 let failed = 0;

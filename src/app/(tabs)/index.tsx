@@ -91,6 +91,18 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
+        {/* 新手上手入口：第一次打开 App 的人不该被直接丢进一个音阶练习 */}
+        <Pressable
+          onPress={() => router.push('/tutorial')}
+          style={({ pressed }) => [styles.tutorialBanner, pressed && { opacity: 0.85 }]}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={styles.tutorialTitle}>第一次拿贝斯？</Text>
+            <Text style={styles.tutorialSub}>7 步上手：持琴 · 拨弦 · 按弦 · 调音 · 看 TAB</Text>
+          </View>
+          <Text style={styles.tutorialArrow}>去看 ›</Text>
+        </Pressable>
+
         <Card style={styles.todayCard}>
           <View style={styles.todayTop}>
             <Tag label="今天只做这一件事" tone="amber" />
@@ -269,6 +281,20 @@ const styles = StyleSheet.create({
   pathIndexText: { fontSize: 11, fontWeight: '800', color: palette.amber },
   pathTitle: { fontSize: 13, fontWeight: '700', color: palette.text },
   pathDetail: { fontSize: 11.5, color: palette.textDim, lineHeight: 17, marginTop: 1 },
+  tutorialBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(240,168,49,0.10)',
+    borderRadius: radius.md,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+    borderWidth: 1,
+    borderColor: 'rgba(240,168,49,0.25)',
+    gap: spacing.sm,
+  },
+  tutorialTitle: { ...typography.body, color: palette.text, fontWeight: '700' },
+  tutorialSub: { ...typography.caption, color: palette.textDim, marginTop: 2 },
+  tutorialArrow: { ...typography.caption, color: palette.amber, fontWeight: '700' },
   todayCard: { gap: spacing.md },
   todayTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   todayBpm: { ...typography.caption, color: palette.lime, fontWeight: '700' },
